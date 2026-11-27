@@ -87,3 +87,35 @@ python -m unittest -v
 ```
 
 Автоматически исправить форматирование: `python -m ruff format .`.
+
+## Диагностика экономики
+
+```powershell
+python diagnostics.py results.json
+```
+
+Проверяется достижение цели в срок, отсутствие покупок
+и покупки после установленного срока.
+
+## A/B-сравнение
+
+```powershell
+python compare.py results.json
+```
+
+Сравниваются шесть метрик по каждому профилю.
+Результаты сохраняются в `comparison.json`.
+Разница считается как B - A.
+
+## Тестовые сценарии
+
+- `scenarios/expensive_item.json` — высокая цена целевого предмета.
+- `scenarios/late_goal.json` — короткий срок достижения цели.
+
+```powershell
+python simulator.py scenarios/expensive_item.json --output expensive_results.json
+python diagnostics.py expensive_results.json
+
+python simulator.py scenarios/late_goal.json --output late_results.json
+python diagnostics.py late_results.json
+```
