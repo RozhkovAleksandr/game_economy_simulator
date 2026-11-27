@@ -1,0 +1,24 @@
+{
+  "name": "B: случайная награда, улучшение стоит 30",
+  "days": 5,
+  "start_gold": 0,
+  "action_reward": 10,
+  "reward_probability": 0.8,
+  "seed": 20261113,
+  "item": {
+    "name": "меч",
+    "price": 50
+  },
+  "upgrade": {
+    "name": "кирка",
+    "price": 30,
+    "reward_after": 25
+  },
+  "goal": {
+    "type": "own_item",
+    "item": "меч",
+    "by_day": 5
+  },
+  "profiles": ["saver", "investor"],
+  "players_per_profile": 1000
+}

@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from random import Random
 from statistics import mean
 
 MAX_PLAYER_DAYS = 1_000_000
@@ -50,6 +51,13 @@ def validate(config: dict) -> None:
     for key, value in amounts.items():
         if type(value) is not int or value < 0:
             raise ValueError(f"{key}: требуется целое число не меньше нуля.")
+    reward_probability = config.get("reward_probability", 1)
+    if type(reward_probability) not in (int, float) or not 0 <= reward_probability <= 1:
+        raise ValueError("reward_probability: требуется число от 0 до 1.")
+    if "seed" in config and type(config["seed"]) is not int:
+        raise ValueError("seed: требуется целое число.")
+    if 0 < reward_probability < 1 and "seed" not in config:
+        raise ValueError("seed: укажите начальное значение для случайных наград.")
     profiles = config["profiles"]
     if (
         not isinstance(profiles, list)
@@ -68,10 +76,13 @@ def validate(config: dict) -> None:
         raise ValueError(f"Лимит расчёта — {MAX_PLAYER_DAYS:,} дней игроков.")
 
 
-def run_one(config: dict, profile: str) -> dict:
+def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     """Дни одного игрока. config уже проверен в run_batch."""
     if profile not in ("saver", "investor"):
         raise ValueError(f"Неизвестный профиль: {profile}.")
+    reward_probability = config.get("reward_probability", 1)
+    # Одинаковый seed и номер сессии дают одни и те же броски в A и B.
+    rng = Random(f"{config['seed']}:{session}") if 0 < reward_probability < 1 else None
     balance = config["start_gold"]
     upgraded = False
     item_owned = False
@@ -79,7 +90,9 @@ def run_one(config: dict, profile: str) -> dict:
     history = []
     for day in range(1, config["days"] + 1):
         balance_before = balance
-        earned = config["upgrade"]["reward_after"] if upgraded else config["action_reward"]
+        earned = 0
+        if reward_probability == 1 or (rng is not None and rng.random() < reward_probability):
+            earned = config["upgrade"]["reward_after"] if upgraded else config["action_reward"]
         balance += earned
         spent = 0
         bought_upgrade = False
@@ -160,7 +173,7 @@ def run_batch(config: dict) -> list[dict]:
     players = []
     for profile in config["profiles"]:
         for number in range(1, config["players_per_profile"] + 1):
-            player = run_one(config, profile)
+            player = run_one(config, profile, session=number)
             player["session"] = number
             players.append(player)
     return players

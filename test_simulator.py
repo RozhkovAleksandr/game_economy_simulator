@@ -38,6 +38,37 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(len(batch), 6)
         self.assertEqual([p["session"] for p in batch], [1, 2, 3, 1, 2, 3])
 
+    def test_random_rewards_vary_by_session_and_pair_across_economies(self):
+        self.a.update(reward_probability=0.8, seed=20261113, players_per_profile=12)
+        self.b.update(reward_probability=0.8, seed=20261113, players_per_profile=12)
+
+        def reward_days(players):
+            return {
+                (player["profile"], player["session"]): tuple(
+                    day["earned"] > 0 for day in player["history"]
+                )
+                for player in players
+            }
+
+        batch_a = run_batch(self.a)
+        batch_b = run_batch(self.b)
+        self.assertEqual(batch_a, run_batch(self.a))
+        self.assertEqual(reward_days(batch_a), reward_days(batch_b))
+        saver_days = [
+            days for (profile, _), days in reward_days(batch_a).items() if profile == "saver"
+        ]
+        self.assertGreater(len(set(saver_days)), 1)
+        self.assertNotEqual(reward_days(batch_a), reward_days(run_batch({**self.a, "seed": 7})))
+
+    def test_probability_edges_and_seed_requirement(self):
+        self.assertEqual(run_batch(self.a), run_batch({**self.a, "reward_probability": 1}))
+        player = run_batch({**self.a, "reward_probability": 0, "start_gold": 50})[0]
+        self.assertEqual(player["total_earned"], 0)
+        self.assertEqual(player["goal_day"], 1)
+
+        with self.assertRaisesRegex(ValueError, "seed"):
+            run_batch({**self.a, "reward_probability": 0.8})
+
     def test_money_is_conserved(self):
         for config in (self.a, self.b):
             for player in run_batch(config):
@@ -115,6 +146,12 @@ class EconomyTests(unittest.TestCase):
             ("profiles", ["unknown"]),
             ("profiles", ["saver", "saver"]),
             ("name", ""),
+            ("reward_probability", True),
+            ("reward_probability", -0.1),
+            ("reward_probability", 1.1),
+            ("reward_probability", float("nan")),
+            ("seed", True),
+            ("seed", "20261113"),
         ]
         for key, value in cases:
             with self.subTest(key=key, value=value):
