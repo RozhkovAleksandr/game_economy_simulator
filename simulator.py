@@ -10,6 +10,7 @@ from random import Random
 from statistics import mean
 
 MAX_PLAYER_DAYS = 1_000_000
+PROFILES = ("saver", "investor", "adaptive_investor")
 
 
 def validate(config: dict) -> None:
@@ -59,12 +60,8 @@ def validate(config: dict) -> None:
     if 0 < reward_probability < 1 and "seed" not in config:
         raise ValueError("seed: укажите начальное значение для случайных наград.")
     profiles = config["profiles"]
-    if (
-        not isinstance(profiles, list)
-        or not profiles
-        or any(p not in ("saver", "investor") for p in profiles)
-    ):
-        raise ValueError("profiles: нужен список из saver и/или investor.")
+    if not isinstance(profiles, list) or not profiles or any(p not in PROFILES for p in profiles):
+        raise ValueError(f"profiles: выберите профили из {', '.join(PROFILES)}.")
     if len(set(profiles)) != len(profiles):
         raise ValueError("profiles: профили не должны повторяться.")
     goal = config["goal"]
@@ -76,9 +73,28 @@ def validate(config: dict) -> None:
         raise ValueError(f"Лимит расчёта — {MAX_PLAYER_DAYS:,} дней игроков.")
 
 
+def upgrade_speeds_up_goal(config: dict, balance: int, day: int) -> bool:
+    """Оценить покупку улучшения после начисления награды за текущий день."""
+    missing_gold = config["item"]["price"] - balance
+    current_reward = config["action_reward"]
+    upgraded_reward = config["upgrade"]["reward_after"]
+    if (
+        missing_gold <= 0
+        or upgraded_reward <= current_reward
+        or config.get("reward_probability", 1) == 0
+    ):
+        return False
+
+    missing_after_upgrade = missing_gold + config["upgrade"]["price"]
+    rewards_needed = (missing_after_upgrade + upgraded_reward - 1) // upgraded_reward
+    days_left = config["goal"]["by_day"] - day
+    # При таком же числе выплат прямое накопление ещё не закрыло бы цель.
+    return rewards_needed <= days_left and rewards_needed * current_reward < missing_gold
+
+
 def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     """Дни одного игрока. config уже проверен в run_batch."""
-    if profile not in ("saver", "investor"):
+    if profile not in PROFILES:
         raise ValueError(f"Неизвестный профиль: {profile}.")
     reward_probability = config.get("reward_probability", 1)
     # Одинаковый seed и номер сессии дают одни и те же броски в A и B.
@@ -99,8 +115,18 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
         bought_item = False
         actions = []
 
-        # Инвестор сначала тратит деньги на улучшение; накопитель его не покупает.
-        if profile == "investor" and not upgraded and balance >= config["upgrade"]["price"]:
+        if (
+            not upgraded
+            and balance >= config["upgrade"]["price"]
+            and (
+                profile == "investor"
+                or (
+                    profile == "adaptive_investor"
+                    and not item_owned
+                    and upgrade_speeds_up_goal(config, balance, day)
+                )
+            )
+        ):
             balance -= config["upgrade"]["price"]
             spent += config["upgrade"]["price"]
             upgraded = bought_upgrade = True
@@ -113,11 +139,11 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
                 }
             )
 
-        # Накопитель покупает предмет сразу, инвестор — после улучшения.
+        # Только обычный инвестор ждёт улучшения перед покупкой цели.
         if (
             not item_owned
             and balance >= config["item"]["price"]
-            and (profile == "saver" or upgraded)
+            and (profile != "investor" or upgraded)
         ):
             balance -= config["item"]["price"]
             spent += config["item"]["price"]

@@ -19,6 +19,6 @@
     "item": "меч",
     "by_day": 5
   },
-  "profiles": ["saver", "investor"],
+  "profiles": ["saver", "investor", "adaptive_investor"],
   "players_per_profile": 1000
 }

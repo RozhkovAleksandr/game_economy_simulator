@@ -31,6 +31,44 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual([10, 20, 0, 25, 0], [d["balance"] for d in investor["history"]])
         self.assertEqual(investor["goal_day"], 5)
 
+    def test_adaptive_investor_buys_upgrade_that_speeds_up_goal(self):
+        self.a["goal"]["by_day"] = 4
+        player = run_one(self.a, "adaptive_investor")
+        self.assertEqual(player["goal_day"], 4)
+        self.assertTrue(player["goal_reached"])
+        self.assertTrue(player["history"][1]["bought_upgrade"])
+        self.assertEqual([step["earned"] for step in player["history"]], [10, 10, 25, 25, 25])
+
+    def test_adaptive_investor_saves_when_upgrade_ties_or_would_miss_deadline(self):
+        self.a["goal"]["by_day"] = 3
+        for config, reaches_goal in ((self.a, False), (self.b, True)):
+            with self.subTest(economy=config["name"], deadline=config["goal"]["by_day"]):
+                player = run_one(config, "adaptive_investor")
+                self.assertFalse(any(step["bought_upgrade"] for step in player["history"]))
+                self.assertEqual(player["goal_day"], 5)
+                self.assertEqual(player["goal_reached"], reaches_goal)
+
+    def test_adaptive_investor_buys_affordable_goal_and_stops_shopping(self):
+        self.a["start_gold"] = 50
+        player = run_one(self.a, "adaptive_investor")
+        self.assertEqual(player["goal_day"], 1)
+        self.assertEqual(player["total_spent"], 50)
+        self.assertFalse(any(step["bought_upgrade"] for step in player["history"]))
+
+    def test_adaptive_investor_handles_zero_rewards(self):
+        self.a.update(start_gold=20, action_reward=0)
+        player = run_one(self.a, "adaptive_investor")
+        self.assertTrue(player["history"][0]["bought_upgrade"])
+        self.assertEqual(player["goal_day"], 3)
+
+        without_payouts = {**self.a, "reward_probability": 0}
+        without_increase = {**self.a, "upgrade": {**self.a["upgrade"], "reward_after": 0}}
+        for config in (without_payouts, without_increase):
+            with self.subTest(config=config):
+                player = run_one(config, "adaptive_investor")
+                self.assertEqual(player["total_spent"], 0)
+                self.assertIsNone(player["goal_day"])
+
     def test_batch_count_and_reproducibility(self):
         self.a["players_per_profile"] = 3
         batch = run_batch(self.a)
