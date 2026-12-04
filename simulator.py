@@ -73,23 +73,39 @@ def validate(config: dict) -> None:
         raise ValueError(f"Лимит расчёта — {MAX_PLAYER_DAYS:,} дней игроков.")
 
 
-def upgrade_speeds_up_goal(config: dict, balance: int, day: int) -> bool:
-    """Оценить покупку улучшения после начисления награды за текущий день."""
-    missing_gold = config["item"]["price"] - balance
-    current_reward = config["action_reward"]
-    upgraded_reward = config["upgrade"]["reward_after"]
-    if (
-        missing_gold <= 0
-        or upgraded_reward <= current_reward
-        or config.get("reward_probability", 1) == 0
-    ):
-        return False
+def payouts_needed(missing_gold: int, reward: int) -> int | None:
+    if missing_gold <= 0:
+        return 0
+    return (missing_gold + reward - 1) // reward if reward else None
 
-    missing_after_upgrade = missing_gold + config["upgrade"]["price"]
-    rewards_needed = (missing_after_upgrade + upgraded_reward - 1) // upgraded_reward
-    days_left = config["goal"]["by_day"] - day
-    # При таком же числе выплат прямое накопление ещё не закрыло бы цель.
-    return rewards_needed <= days_left and rewards_needed * current_reward < missing_gold
+
+def adaptive_upgrade_decision(config: dict, balance: int, day: int) -> dict:
+    """Сравнить покупку доступного улучшения и прямое накопление."""
+    missing_gold = config["item"]["price"] - balance
+    without_upgrade = payouts_needed(missing_gold, config["action_reward"])
+    with_upgrade = payouts_needed(
+        missing_gold + config["upgrade"]["price"], config["upgrade"]["reward_after"]
+    )
+    days_left = max(0, config["goal"]["by_day"] - day)
+
+    if without_upgrade == 0:
+        reason = "goal_affordable"
+    elif config.get("reward_probability", 1) == 0:
+        reason = "no_payouts"
+    elif with_upgrade is None or (without_upgrade is not None and with_upgrade >= without_upgrade):
+        reason = "no_speedup"
+    elif with_upgrade > days_left:
+        reason = "deadline"
+    else:
+        reason = "faster"
+
+    return {
+        "buy": reason == "faster",
+        "reason": reason,
+        "days_left": days_left,
+        "payouts_without_upgrade": without_upgrade,
+        "payouts_with_upgrade": with_upgrade,
+    }
 
 
 def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
@@ -115,18 +131,11 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
         bought_item = False
         actions = []
 
-        if (
-            not upgraded
-            and balance >= config["upgrade"]["price"]
-            and (
-                profile == "investor"
-                or (
-                    profile == "adaptive_investor"
-                    and not item_owned
-                    and upgrade_speeds_up_goal(config, balance, day)
-                )
-            )
-        ):
+        can_upgrade = not upgraded and balance >= config["upgrade"]["price"]
+        decision = None
+        if can_upgrade and profile == "adaptive_investor" and not item_owned:
+            decision = adaptive_upgrade_decision(config, balance, day)
+        if can_upgrade and (profile == "investor" or (decision is not None and decision["buy"])):
             balance -= config["upgrade"]["price"]
             spent += config["upgrade"]["price"]
             upgraded = bought_upgrade = True
@@ -168,20 +177,21 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
                     "missing_gold": config[target]["price"] - balance,
                 }
             )
-        history.append(
-            {
-                "day": day,
-                "balance_before": balance_before,
-                "earned": earned,
-                "spent": spent,
-                "balance": balance,
-                "upgraded": upgraded,
-                "item_owned": item_owned,
-                "bought_upgrade": bought_upgrade,
-                "bought_item": bought_item,
-                "actions": actions,
-            }
-        )
+        step = {
+            "day": day,
+            "balance_before": balance_before,
+            "earned": earned,
+            "spent": spent,
+            "balance": balance,
+            "upgraded": upgraded,
+            "item_owned": item_owned,
+            "bought_upgrade": bought_upgrade,
+            "bought_item": bought_item,
+            "actions": actions,
+        }
+        if decision is not None:
+            step["upgrade_decision"] = decision
+        history.append(step)
     return {
         "profile": profile,
         "goal_reached": goal_day is not None and goal_day <= config["goal"]["by_day"],
