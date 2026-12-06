@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from plot_results import goal_progress
+from price_sweep import run_sweep
 from run_report import distribution
 from simulator import build_result, run_batch, run_one, summarize, validate
 
@@ -100,6 +101,28 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(distribution(list(range(10))), (0, 4.5, 8))
         players = [{"goal_day": day} for day in (1, 3, None, None)]
         self.assertEqual(goal_progress(players, 4), [0, 25, 25, 50, 50])
+
+    def test_price_sweep_finds_change_in_adaptive_investor_purchase_decision(self):
+        self.a.update(
+            profiles=["saver", "investor", "adaptive_investor"],
+            players_per_profile=20,
+            reward_probability=0.8,
+            seed=20261113,
+        )
+        original = copy.deepcopy(self.a)
+        result = run_sweep(self.a, [21, 20])
+        self.assertEqual(self.a, original)
+        self.assertEqual(result, run_sweep(original, [20, 21]))
+        self.assertEqual(result["prices"], [20, 21])
+
+        rows = {(row["price"], row["profile"]): row for row in result["rows"]}
+        self.assertGreater(rows[20, "adaptive_investor"]["upgrade_bought_percent"], 0)
+        self.assertEqual(rows[21, "adaptive_investor"]["upgrade_bought_percent"], 0)
+        self.assertGreater(rows[21, "investor"]["upgrade_bought_percent"], 0)
+        self.assertEqual(
+            rows[21, "adaptive_investor"]["goal_reached_percent"],
+            rows[21, "saver"]["goal_reached_percent"],
+        )
 
     def test_random_rewards_vary_by_session_and_pair_across_economies(self):
         self.a.update(reward_probability=0.8, seed=20261113, players_per_profile=12)
