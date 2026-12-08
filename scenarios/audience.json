@@ -1,0 +1,21 @@
+{
+  "name": "Меч и кирка",
+  "days": 10,
+  "start_gold": 0,
+  "action_reward": 10,
+  "reward_probability": 0.8,
+  "seed": 20261113,
+  "item": {"name": "Меч", "price": 50},
+  "upgrade": {"name": "Кирка", "price": 20, "reward_after": 25},
+  "goal": {"type": "own_item", "item": "Меч", "by_day": 5},
+  "profiles": ["saver", "investor", "adaptive_investor"],
+  "audience": {
+    "players": 3000,
+    "shares": {"saver": 40, "investor": 30, "adaptive_investor": 30},
+    "traits": {
+      "saver": {"rationality": [0.5, 0.7], "investment": [0.1, 0.3]},
+      "investor": {"rationality": [0.5, 0.8], "investment": [0.7, 0.95]},
+      "adaptive_investor": {"rationality": [0.7, 0.95], "investment": [0.4, 0.7]}
+    }
+  }
+}

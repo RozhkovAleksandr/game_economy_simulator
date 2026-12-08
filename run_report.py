@@ -84,7 +84,8 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
             for step in player["history"]:
                 decision = step.get("upgrade_decision")
                 if decision is not None:
-                    decisions.setdefault(decision["reason"], (player["session"], step, decision))
+                    key = (player["profile"], decision["reason"], decision["buy"])
+                    decisions.setdefault(key, (player["session"], step, decision))
         for profile, amounts in balances.items():
             row = rows[name, profile]
             metrics = (
@@ -94,10 +95,14 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
                 *distribution(amounts),
             )
             report.append(table_row(name, profile, len(amounts), *(number(v) for v in metrics)))
-        for reason, (session, step, decision) in decisions.items():
+        for (profile, reason, buy), (session, step, decision) in decisions.items():
+            outcome = "Купил" if buy else "Пропустил"
+            if "buy_probability" in decision:
+                outcome += f" (шанс покупки {number(100 * decision['buy_probability'])}%)"
             examples.append(
                 table_row(
                     name,
+                    profile,
                     session,
                     step["day"],
                     step["balance_before"] + step["earned"],
@@ -105,6 +110,7 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
                     number(decision["payouts_without_upgrade"]),
                     number(decision["payouts_with_upgrade"]),
                     DECISION_LABELS[reason],
+                    outcome,
                 )
             )
     report.extend(["", "P10 и P90 показывают нижний и верхний пороги итогового золота по игрокам."])
@@ -112,13 +118,13 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
         report.extend(
             [
                 "",
-                "## Решения адаптивного инвестора",
+                "## Решения о покупке улучшения",
                 "",
                 "По одному примеру каждой причины для экономики. Баланс указан после дневной награды.",
                 "",
-                "| Экономика | Сессия | День | Золото | Дней до срока | Выплат без улучшения | "
-                "Выплат с улучшением | Решение |",
-                "|---|---:|---:|---:|---:|---:|---:|---|",
+                "| Экономика | Профиль | Сессия | День | Золото | Дней до срока | Выплат без улучшения | "
+                "Выплат с улучшением | Рекомендация | Фактическое решение |",
+                "|---|---|---:|---:|---:|---:|---:|---:|---|---|",
                 *examples,
             ]
         )

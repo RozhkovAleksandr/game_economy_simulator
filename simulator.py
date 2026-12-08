@@ -9,8 +9,9 @@ from pathlib import Path
 from random import Random
 from statistics import mean
 
+from audience import PROFILES, apply_preferences, profile_counts, sample_traits
+
 MAX_PLAYER_DAYS = 1_000_000
-PROFILES = ("saver", "investor", "adaptive_investor")
 
 
 def validate(config: dict) -> None:
@@ -20,7 +21,6 @@ def validate(config: dict) -> None:
     for key in (
         "name",
         "days",
-        "players_per_profile",
         "start_gold",
         "action_reward",
         "item",
@@ -32,9 +32,8 @@ def validate(config: dict) -> None:
             raise ValueError(f"В конфигурации отсутствует поле {key}.")
     if not isinstance(config["name"], str) or not config["name"].strip():
         raise ValueError("name: требуется непустое название.")
-    for key in ("days", "players_per_profile"):
-        if type(config[key]) is not int or config[key] <= 0:
-            raise ValueError(f"{key}: требуется целое число больше нуля.")
+    if type(config["days"]) is not int or config["days"] <= 0:
+        raise ValueError("days: требуется целое число больше нуля.")
     for key in ("item", "upgrade", "goal"):
         if not isinstance(config[key], dict):
             raise ValueError(f"{key}: требуется JSON-объект.")
@@ -69,7 +68,7 @@ def validate(config: dict) -> None:
         raise ValueError("goal: поддерживается own_item для предмета из item.name.")
     if type(goal.get("by_day")) is not int or not 1 <= goal["by_day"] <= config["days"]:
         raise ValueError("goal.by_day: срок должен быть от 1 до days включительно.")
-    if config["days"] * config["players_per_profile"] * len(profiles) > MAX_PLAYER_DAYS:
+    if config["days"] * sum(profile_counts(config).values()) > MAX_PLAYER_DAYS:
         raise ValueError(f"Лимит расчёта — {MAX_PLAYER_DAYS:,} дней игроков.")
 
 
@@ -115,12 +114,21 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     reward_probability = config.get("reward_probability", 1)
     # Одинаковый seed и номер сессии дают одни и те же броски в A и B.
     rng = Random(f"{config['seed']}:{session}") if 0 < reward_probability < 1 else None
+    ranges = config.get("audience", {}).get("traits")
+    traits = None
+    if ranges is not None:
+        traits = sample_traits(ranges[profile], config["seed"], profile, session)
+        choices = Random(f"choices:{config['seed']}:{profile}:{session}")
+    strict_investor = profile == "investor" and traits is None
     balance = config["start_gold"]
     upgraded = False
     item_owned = False
     goal_day = None
     history = []
     for day in range(1, config["days"] + 1):
+        # Сохраняем один и тот же бросок для дня в A/B, даже если покупка ещё недоступна.
+        if traits is not None:
+            draw = choices.random()
         balance_before = balance
         earned = 0
         if reward_probability == 1 or (rng is not None and rng.random() < reward_probability):
@@ -133,9 +141,14 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
 
         can_upgrade = not upgraded and balance >= config["upgrade"]["price"]
         decision = None
-        if can_upgrade and profile == "adaptive_investor" and not item_owned:
+        if can_upgrade and not item_owned and traits is not None:
+            if balance < config["item"]["price"]:
+                decision = apply_preferences(
+                    adaptive_upgrade_decision(config, balance, day), traits, draw
+                )
+        elif can_upgrade and profile == "adaptive_investor" and not item_owned:
             decision = adaptive_upgrade_decision(config, balance, day)
-        if can_upgrade and (profile == "investor" or (decision is not None and decision["buy"])):
+        if can_upgrade and (strict_investor or (decision is not None and decision["buy"])):
             balance -= config["upgrade"]["price"]
             spent += config["upgrade"]["price"]
             upgraded = bought_upgrade = True
@@ -152,7 +165,7 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
         if (
             not item_owned
             and balance >= config["item"]["price"]
-            and (profile != "investor" or upgraded)
+            and (not strict_investor or upgraded)
         ):
             balance -= config["item"]["price"]
             spent += config["item"]["price"]
@@ -168,7 +181,7 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
             )
 
         if not item_owned:
-            target = "upgrade" if profile == "investor" and not upgraded else "item"
+            target = "upgrade" if strict_investor and not upgraded else "item"
             actions.append(
                 {
                     "type": "wait",
@@ -194,6 +207,7 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
         history.append(step)
     return {
         "profile": profile,
+        **({"traits": traits} if traits is not None else {}),
         "goal_reached": goal_day is not None and goal_day <= config["goal"]["by_day"],
         "goal_day": goal_day,
         "end_gold": balance,
@@ -204,11 +218,11 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
 
 
 def run_batch(config: dict) -> list[dict]:
-    """Запустить одинаковое число игроков каждого выбранного профиля."""
+    """Запустить группы игроков в порядке профилей из конфигурации."""
     validate(config)
     players = []
-    for profile in config["profiles"]:
-        for number in range(1, config["players_per_profile"] + 1):
+    for profile, count in profile_counts(config).items():
+        for number in range(1, count + 1):
             player = run_one(config, profile, session=number)
             player["session"] = number
             players.append(player)
@@ -233,7 +247,7 @@ def build_result(configs: list[dict]) -> dict:
     for config in configs:
         batch = run_batch(config)
         result["runs"].append({"config": config, "players": batch})
-        for profile in config["profiles"]:
+        for profile in profile_counts(config):
             players = [p for p in batch if p["profile"] == profile]
             result["summary"].append(
                 {
