@@ -1,28 +1,27 @@
 """Собрать отчёт по готовым правилам симуляции, сравнения и диагностики."""
 
 import argparse
-import json
 import platform
 import subprocess
 import sys
 from collections import defaultdict
 from math import ceil
 from pathlib import Path
-from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
-from compare import compare
-from diagnostics import diagnose
-from plot_results import plot_results
-from simulator import build_result
+from economy.compare import compare
+from economy.diagnostics import diagnose
+from economy.files import OUTPUT, ROOT, SCENARIOS, read_json, save_json
+from economy.metrics import distribution
+from economy.reports.plot_results import plot_results
+from economy.simulator import build_result
 
-ROOT = Path(__file__).resolve().parent
-DEFAULT_CONFIGS = [ROOT / "scenarios" / f"stochastic_{tag}.json" for tag in ("A", "B")]
+DEFAULT_CONFIGS = [SCENARIOS / f"stochastic_{tag}.json" for tag in ("A", "B")]
 CONTROL_CONFIGS = (
-    ROOT / "config_A.json",
-    ROOT / "scenarios" / "expensive_item.json",
-    ROOT / "scenarios" / "late_goal.json",
+    SCENARIOS / "config_A.json",
+    SCENARIOS / "expensive_item.json",
+    SCENARIOS / "late_goal.json",
 )
 DECISION_LABELS = {
     "faster": "Купить улучшение, чтобы сократить число выплат",
@@ -31,24 +30,6 @@ DECISION_LABELS = {
     "goal_affordable": "Купить цель сразу",
     "no_payouts": "Пропустить улучшение при нулевой вероятности выплаты",
 }
-
-
-def load_config(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def write_json(path: Path, value: dict) -> None:
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def distribution(balances: list[int]) -> tuple[int, float, int]:
-    """P10 и P90 по ближайшему рангу, P50 — обычная медиана."""
-    ordered = sorted(balances)
-    return (
-        ordered[ceil(len(ordered) / 10) - 1],
-        median(ordered),
-        ordered[ceil(len(ordered) * 0.9) - 1],
-    )
 
 
 def table_row(*values: object) -> str:
@@ -164,7 +145,7 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
 
 
 def run_benchmark() -> dict:
-    config = load_config(DEFAULT_CONFIGS[0])
+    config = read_json(DEFAULT_CONFIGS[0])
     config.update(days=30, players_per_profile=ceil(10_000 / len(config["profiles"])))
     config["goal"]["by_day"] = config["days"]
     players = config["players_per_profile"] * len(config["profiles"])
@@ -172,17 +153,19 @@ def run_benchmark() -> dict:
     with TemporaryDirectory() as directory:
         config_path = Path(directory) / "benchmark-config.json"
         result_path = Path(directory) / "benchmark-results.json"
-        write_json(config_path, config)
+        save_json(config_path, config)
         started = perf_counter()
         subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "simulator.py"),
+                "-m",
+                "economy.simulator",
                 str(config_path),
                 "--output",
                 str(result_path),
             ],
             check=True,
+            cwd=ROOT,
             capture_output=True,
             timeout=limit_seconds,
         )
@@ -208,7 +191,7 @@ def main() -> None:
         description="Отчёт по двум экономикам с графиком и проверками."
     )
     parser.add_argument("configs", nargs="*", type=Path, help="Два JSON для сравнения A/B.")
-    parser.add_argument("--output-dir", type=Path, default=Path("output/acceptance"))
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT / "acceptance")
     parser.add_argument(
         "--diagnostic-case",
         action="append",
@@ -237,10 +220,10 @@ def main() -> None:
         if outputs.intersection(path.resolve() for path in (*inputs, *control_inputs)):
             raise ValueError("Папка отчёта содержит входную конфигурацию с именем файла отчёта.")
 
-        configs = [load_config(path) for path in inputs]
+        configs = [read_json(path) for path in inputs]
         result = build_result(configs)
         comparison = compare(result, configs[0]["name"], configs[1]["name"])
-        controls = build_result([load_config(path) for path in control_inputs])
+        controls = build_result([read_json(path) for path in control_inputs])
         if len({run["config"]["name"] for run in controls["runs"]}) != len(controls["runs"]):
             raise ValueError("Задайте разные name для контрольных сценариев.")
         controls["warnings"] = diagnose(controls)
@@ -249,15 +232,15 @@ def main() -> None:
         args.output_dir.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=args.output_dir) as directory:
             staging = Path(directory)
-            write_json(staging / "results.json", result)
-            write_json(staging / "comparison.json", comparison)
-            write_json(staging / "diagnostic-controls.json", controls)
+            save_json(staging / "results.json", result)
+            save_json(staging / "comparison.json", comparison)
+            save_json(staging / "diagnostic-controls.json", controls)
             plot_results(result, staging / "progress.png")
             (staging / "report.md").write_text(
                 render_report(result, controls, benchmark), encoding="utf-8"
             )
             if benchmark is not None:
-                write_json(staging / "benchmark.json", benchmark)
+                save_json(staging / "benchmark.json", benchmark)
             for name in files:
                 (staging / name).replace(args.output_dir / name)
     except ModuleNotFoundError:

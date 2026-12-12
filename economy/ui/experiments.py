@@ -2,12 +2,12 @@
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from audience import profile_counts
-from desktop.analysis import METRICS, NAMES, comparison, number
-from desktop.charts import LineChart
-from desktop.style import Selector, button, card, fill_table, label, spin, table
-from desktop.views import Legend
-from price_sweep import run_sweep
+from economy.audience import profile_counts
+from economy.reports.overview import METRICS, NAMES, comparison, number
+from economy.reports.price_sweep import run_sweep
+from economy.ui.charts import LineChart
+from economy.ui.style import Selector, button, card, fill_table, label, spin, table
+from economy.ui.views import Legend
 
 
 def scenario_text(snapshot):

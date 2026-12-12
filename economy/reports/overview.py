@@ -4,13 +4,11 @@ import json
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
-from pathlib import Path
 
-from compare import compare
-from diagnostics import diagnose
-from plot_results import goal_progress
-from run_report import distribution
-from simulator import build_result, summarize
+from economy.compare import compare
+from economy.diagnostics import diagnose
+from economy.metrics import distribution, goal_progress, summarize
+from economy.simulator import build_result
 
 NAMES = {"saver": "Накопитель", "investor": "Инвестор", "adaptive_investor": "Адаптивный"}
 METRICS = {
@@ -33,16 +31,6 @@ def number(value, digits=1):
     if value is None:
         return "—"
     return f"{value:,.{digits}f}".replace(",", " ").replace(".", ",").removesuffix(",0")
-
-
-def read_config(path):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-
-
-def save_json(path, data):
-    with Path(path).open("w", encoding="utf-8") as stream:
-        json.dump(data, stream, ensure_ascii=False, indent=2)
-        stream.write("\n")
 
 
 def metrics(players):
@@ -90,8 +78,11 @@ def inspect_result(result, rows, config):
             issues.append(
                 f"{title} · В срок успели {reached}% при пороге 50%. Попробуйте снизить цену цели."
             )
-        if row["upgrade_bought_percent"] == 0 and key != "saver":
-            issues.append(f"{title} · Улучшение купили 0%. Сравните цены во вкладке «Эксперимент».")
+    for key, row in rows.items():
+        if key in ("investor", "adaptive_investor") and row["upgrade_bought_percent"] == 0:
+            issues.append(
+                f"{NAMES[key]} · Улучшение купили 0%. Сравните цены во вкладке «Эксперимент»."
+            )
     rates = [r["goal_reached_percent"] for p, r in rows.items() if p != "all"]
     gap = max(rates) - min(rates)
     if gap >= 20:

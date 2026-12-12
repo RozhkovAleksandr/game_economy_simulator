@@ -9,18 +9,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from plot_results import goal_progress
-from price_sweep import run_sweep
-from run_report import distribution
-from simulator import build_result, run_batch, run_one, summarize, validate
-
-ROOT = Path(__file__).resolve().parent
+from economy.files import ROOT, SCENARIOS, read_json
+from economy.metrics import distribution, goal_progress, summarize
+from economy.reports.price_sweep import run_sweep
+from economy.simulator import build_result, run_batch, run_one, validate
 
 
 class EconomyTests(unittest.TestCase):
     def setUp(self):
-        self.a = json.loads((ROOT / "config_A.json").read_text(encoding="utf-8"))
-        self.b = json.loads((ROOT / "config_B.json").read_text(encoding="utf-8"))
+        self.a = read_json(SCENARIOS / "config_A.json")
+        self.b = read_json(SCENARIOS / "config_B.json")
 
     def test_manual_example_a(self):
         saver = run_one(self.a, "saver")
@@ -288,13 +286,27 @@ class EconomyTests(unittest.TestCase):
             self.assertEqual(len(run["players"]), 2 * config["players_per_profile"])
             self.assertTrue(all(len(p["history"]) == 5 for p in run["players"]))
 
+    def test_default_scenarios_from_another_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            subprocess.run(
+                [sys.executable, "-m", "economy.simulator"],
+                check=True,
+                capture_output=True,
+                cwd=directory,
+                env={**os.environ, "PYTHONPATH": str(ROOT)},
+            )
+            self.assertEqual(
+                read_json(Path(directory) / "output" / "results.json"),
+                read_json(ROOT / "docs" / "example-results.json"),
+            )
+
     def test_cli_does_not_overwrite_input(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "economy.json"
             original = json.dumps(self.a, ensure_ascii=False)
             path.write_text(original, encoding="utf-8")
             completed = subprocess.run(
-                [sys.executable, str(ROOT / "simulator.py"), str(path), "--output", str(path)],
+                [sys.executable, "-m", "economy.simulator", str(path), "--output", str(path)],
                 capture_output=True,
             )
             self.assertEqual(completed.returncode, 2)
@@ -308,10 +320,10 @@ class EconomyTests(unittest.TestCase):
             path.write_text(json.dumps(self.a, ensure_ascii=False), encoding="utf-8")
             output = Path(directory) / "output" / "A.json"
             completed = subprocess.run(
-                [sys.executable, str(ROOT / "simulator.py"), str(path), "--output", str(output)],
+                [sys.executable, "-m", "economy.simulator", str(path), "--output", str(output)],
                 cwd=directory,
                 capture_output=True,
-                env={**os.environ, "PYTHONIOENCODING": "cp1251"},
+                env={**os.environ, "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": "cp1251"},
             )
             self.assertEqual(completed.returncode, 0, completed.stderr.decode("utf-8"))
             self.assertIn("Сохранено:", completed.stdout.decode("utf-8"))

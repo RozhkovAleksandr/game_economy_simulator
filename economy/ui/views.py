@@ -11,9 +11,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from desktop.analysis import CHARTS, NAMES, number
-from desktop.charts import LineChart
-from desktop.style import (
+from economy.reports.overview import CHARTS, NAMES, number
+from economy.ui.charts import LineChart
+from economy.ui.style import (
     COLORS,
     Selector,
     button,

@@ -31,12 +31,13 @@
 
 ### Запуск из исходников
 
-Из корня репозитория в PowerShell, с Python 3.10 или новее:
+В PowerShell из корня репозитория создайте окружение, установите зависимости и запустите приложение.
+Сборка проверена на Python 3.10.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m desktop
+.\.venv\Scripts\python.exe -m economy
 ```
 
 Для сборки на Windows выполните
@@ -49,49 +50,67 @@ python -m venv .venv
 Скрипт создаст `dist\EconomySimulator.exe` и проверит запуск с отрисовкой окна в фоновом режиме.
 В Git хранятся исходники и скрипт сборки. Дальнейшие примеры используют `python` активного окружения.
 
+## Структура проекта
+
+| Каталог | Содержимое |
+| --- | --- |
+| `economy/` | Симуляция, аудитория, метрики, диагностика, сравнение A/B и работа с JSON |
+| `economy/ui/` | Окно приложения, формы, вкладки и интерактивные графики |
+| `economy/reports/` | Отчёты HTML и Markdown, эксперимент с ценами и построение PNG |
+| `scenarios/` | JSON для демонстрации, сравнения и проверок |
+| `tests/` | Тесты модели, интерфейса и командной строки |
+| `scripts/` | Сборка Windows и её зависимости |
+| `docs/` | Снимок окна и пример результата |
+| `output/` | Результаты локальных запусков |
+| `build/`, `dist/` | Рабочие файлы сборки и готовое приложение |
+
 ## Командная строка
 
+Запускайте модули из корня проекта. Файлы сценариев по умолчанию находятся относительно
+пакета, выходные пути — относительно рабочей папки.
+
 ```powershell
-python simulator.py
-python simulator.py config_A.json --output output/A.json
+python -m economy.simulator
+python -m economy.simulator scenarios/config_A.json --output output/A.json
 ```
 
-Без аргументов используются A и B, результат сохраняется в [results.json](results.json).
+Без аргументов используются A и B, результат сохраняется в `output/results.json`.
+[Пример результата](docs/example-results.json) доступен без запуска.
 В `summary` — итоги по экономике и профилю, в `runs` — настройки и полная история игроков.
 Повторный запуск перезаписывает файл результата.
 
-Картинка из готового JSON:
+Из готового JSON можно построить график без повторной симуляции.
 
 ```powershell
 python -m pip install -r requirements.txt
-python plot_results.py results.json --output results.png
+python -m economy.reports.plot_results output/results.json --output output/results.png
 ```
 
-[plot_results.py](plot_results.py) читает историю JSON и строит средний остаток золота и долю купивших цель по дням.
-Повторная симуляция не запускается. Имена профилей берутся из файла.
+[plot_results.py](economy/reports/plot_results.py) читает историю JSON и строит средний остаток золота и долю купивших цель по дням.
+Имена профилей берутся из файла.
 
 ## Как работает MVP
 
-В [simulator.py](simulator.py) используются прямые проверки профиля:
+В [simulator.py](economy/simulator.py) доступны три эталонные стратегии.
 
 - `saver` копит на целевой предмет и покупает его, как только хватает денег.
 - `investor` сначала покупает улучшение, затем целевой предмет.
 - `adaptive_investor` покупает цель сразу, если хватает золота. Иначе покупает доступное улучшение, когда после него до цели нужно меньше выплат и столько выплат ещё возможно получить к сроку. При равенстве продолжает копить. Оценка использует текущий баланс после награды за день.
 
-Один шаг — день: определить, получена ли награда → выполнить покупки → записать историю.
+За один игровой день симулятор определяет награду, выполняет покупки и записывает историю.
 Улучшение увеличивает награду со следующего дня. Обе покупки возможны за один день.
 После покупки цели расчёт продолжается до конца периода.
-Проверка денег: `balance_before + earned - spent == balance`.
+Для каждого дня выполняется равенство `balance_before + earned - spent == balance`.
 
-Функции: `validate` проверяет конфиг, `run_one` рассчитывает дни одного игрока,
-`run_batch` проверяет конфиг и запускает игроков, `summarize` считает метрики,
+`validate` проверяет конфиг, `run_one` рассчитывает дни одного игрока,
+`run_batch` проверяет конфиг и запускает игроков, `summarize` из [metrics.py](economy/metrics.py) считает метрики,
 `build_result` собирает JSON, `main` читает и сохраняет файлы.
-Отдельного модуля стратегий и регистра алгоритмов нет.
+Параметры индивидуального поведения и распределение аудитории собраны в [audience.py](economy/audience.py).
 
 ## Аудитория с индивидуальными предпочтениями
 
 ```powershell
-python simulator.py scenarios/audience.json --output output/audience.json
+python -m economy.simulator scenarios/audience.json --output output/audience.json
 ```
 
 В [примере](scenarios/audience.json) 3 000 игроков. Поле `audience` заменяет `players_per_profile`.
@@ -117,7 +136,7 @@ python simulator.py scenarios/audience.json --output output/audience.json
 
 ## Настройки
 
-В [config_A.json](config_A.json) и [config_B.json](config_B.json):
+Примеры настроек можно посмотреть в [config_A.json](scenarios/config_A.json) и [config_B.json](scenarios/config_B.json).
 
 - `days` — число игровых дней.
 - `players_per_profile` — одинаковое число игроков каждого выбранного профиля, сейчас 1.
@@ -127,32 +146,31 @@ python simulator.py scenarios/audience.json --output output/audience.json
 - `seed` — целое число для воспроизводимых бросков. Указывается, когда вероятность строго между 0 и 1. При одинаковом `seed` сессии с одинаковым номером получают одинаковые броски по дням, в том числе в разных вариантах A/B.
 - `item.name`, `item.price` — название и цена целевого предмета.
 - `upgrade.name`, `upgrade.price`, `upgrade.reward_after` — улучшение и полная награда после него.
-- `goal.type` — `own_item`; `goal.item` совпадает с `item.name`.
-- `goal.by_day` — последний день покупки для успеха в срок; `name` — название экономики.
+- `goal.type` — `own_item`. Поле `goal.item` совпадает с `item.name`.
+- `goal.by_day` — последний день покупки для успеха в срок.
+- `name` — название экономики.
 
-Прежнее `players` у каждого профиля задавало размер отдельной группы.
-Это пригодится для моделирования разной доли профилей, например 800 накопителей и 200 инвесторов.
+Для групп разного размера используйте `audience.players` и `audience.shares`.
 В базовых A и B награда начисляется каждый день, поэтому игроки одного профиля ведут себя одинаково.
 
-Защитный предел расчёта — 1 000 000 дней игроков:
-`days × общее число игроков`. Полные истории хранятся в памяти.
+Произведение `days × общее число игроков` ограничено миллионом. Полные истории хранятся в памяти.
 
 ## Результаты
 
 Каждый игрок содержит `goal_reached` (купил в срок), `goal_day` (день покупки или `null`),
 `end_gold`, суммы доходов и трат, `session` (номер внутри профиля) и `history`.
-В истории — баланс до и после дня, доход, траты, владение предметами и реальные действия:
+В истории — баланс до и после дня, доход, траты, владение предметами и действия.
 `purchase` — покупка, `wait` — ожидание с недостающей суммой.
-Когда `adaptive_investor` решает, покупать ли доступное улучшение, в истории появляется
+При расчёте выгоды улучшения в истории появляется
 `upgrade_decision` с решением, причиной, днями до срока и числом выплат по каждому пути.
 `null` в числе выплат означает, что при указанной награде недостающую сумму накопить нельзя.
 
-В `summary` шесть метрик: процент успевших в срок, процент купивших за весь период,
+В `summary` записаны процент успевших в срок, процент купивших за весь период,
 средний день покупки только среди купивших, средние доход, траты и конечное золото.
 День покупки нужно читать вместе с долей купивших. Неуспех за период не доказывает недостижимость цели.
 
-Для проверки вручную: инвестор A покупает меч в день 4 и заканчивает с 25 золота;
-инвестор B — в день 5 с остатком 0. Накопитель в обоих вариантах покупает меч в день 5.
+В базовом варианте A инвестор покупает меч в день 4 и заканчивает с 25 золота.
+В варианте B он покупает меч в день 5 с остатком 0. Накопитель в обоих вариантах покупает меч в день 5.
 
 
 ## Тесты и стиль кода
@@ -164,12 +182,12 @@ python -m ruff format --check .
 python -m unittest -v
 ```
 
-Автоматически исправить форматирование: `python -m ruff format .`.
+Команда `python -m ruff format .` автоматически исправляет форматирование.
 
 ## Диагностика экономики
 
 ```powershell
-python diagnostics.py results.json
+python -m economy.diagnostics output/results.json
 ```
 
 Проверяется достижение цели в срок, отсутствие покупок
@@ -178,19 +196,19 @@ python diagnostics.py results.json
 ## A/B-сравнение
 
 ```powershell
-python compare.py results.json
+python -m economy.compare output/results.json
 ```
 
 Сравниваются шесть метрик по каждому профилю.
-Результаты сохраняются в `comparison.json`.
+Результаты сохраняются в `output/comparison.json`.
 Разница считается как B - A.
 
 ### Массовый запуск со случайными наградами
 
 ```powershell
-python simulator.py scenarios/stochastic_A.json scenarios/stochastic_B.json --output output/stochastic-results.json
-python compare.py output/stochastic-results.json --output output/stochastic-comparison.json
-python diagnostics.py output/stochastic-results.json
+python -m economy.simulator scenarios/stochastic_A.json scenarios/stochastic_B.json --output output/stochastic-results.json
+python -m economy.compare output/stochastic-results.json --output output/stochastic-comparison.json
+python -m economy.diagnostics output/stochastic-results.json
 ```
 
 В примере три профиля по 1 000 игроков на профиль в каждом варианте. Цена улучшения меняется с 20 до 30. Остальные параметры эксперимента совпадают. Вероятность 0,8 выбрана для контрольного примера, чтобы за пять дней в среднем выпадало четыре награды. Это настройка эксперимента.
@@ -199,7 +217,7 @@ python diagnostics.py output/stochastic-results.json
 
 ```powershell
 python -m pip install -r requirements.txt
-python run_report.py --benchmark
+python -m economy.reports.run_report --benchmark
 ```
 
 Отчёт `output/acceptance/report.md` содержит распределение итогового золота (P10, медиану и P90),
@@ -218,8 +236,8 @@ python run_report.py --benchmark
 ## Перебор цен улучшения
 
 ```powershell
-python price_sweep.py
-python price_sweep.py scenarios/stochastic_A.json --prices 10 15 20 21 25 30 40
+python -m economy.reports.price_sweep
+python -m economy.reports.price_sweep scenarios/stochastic_A.json --prices 10 15 20 21 25 30 40
 ```
 
 По умолчанию используется `stochastic_A.json` и проверяется каждая целая цена от 10 до 40.
@@ -248,9 +266,9 @@ python price_sweep.py scenarios/stochastic_A.json --prices 10 15 20 21 25 30 40
 - `scenarios/late_goal.json` — короткий срок достижения цели.
 
 ```powershell
-python simulator.py scenarios/expensive_item.json --output expensive_results.json
-python diagnostics.py expensive_results.json
+python -m economy.simulator scenarios/expensive_item.json --output output/expensive_results.json
+python -m economy.diagnostics output/expensive_results.json
 
-python simulator.py scenarios/late_goal.json --output late_results.json
-python diagnostics.py late_results.json
+python -m economy.simulator scenarios/late_goal.json --output output/late_results.json
+python -m economy.diagnostics output/late_results.json
 ```

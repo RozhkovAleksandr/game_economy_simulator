@@ -1,6 +1,6 @@
 import unittest
 
-from diagnostics import diagnose
+from economy.diagnostics import diagnose
 
 
 class DiagnosticsTests(unittest.TestCase):

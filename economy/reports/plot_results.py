@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from collections import Counter, defaultdict
-from itertools import accumulate
+from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
-
-def goal_progress(players: list[dict], days: int) -> list[float]:
-    purchases = Counter(player["goal_day"] for player in players)
-    totals = accumulate(purchases[day] for day in range(days + 1))
-    return [100 * total / len(players) for total in totals]
+from economy.files import OUTPUT, read_json
+from economy.metrics import goal_progress
 
 
 def plot_results(result: dict, output: Path) -> None:
@@ -29,7 +24,7 @@ def plot_results(result: dict, output: Path) -> None:
         or not isinstance(result.get("runs"), list)
         or not result["runs"]
     ):
-        raise ValueError("В JSON нужен непустой список runs, созданный simulator.py.")
+        raise ValueError("В JSON нужен непустой список runs, созданный симулятором.")
     runs = result["runs"]
     profiles = list(dict.fromkeys(p["profile"] for run in runs for p in run["players"]))
     colors = {profile: f"C{index % 10}" for index, profile in enumerate(profiles)}
@@ -99,15 +94,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="График баланса и прогресса из results.json в PNG."
     )
-    parser.add_argument("input", nargs="?", type=Path, default=Path("results.json"))
-    parser.add_argument("--output", type=Path, default=Path("results.png"))
+    parser.add_argument("input", nargs="?", type=Path, default=OUTPUT / "results.json")
+    parser.add_argument("--output", type=Path, default=OUTPUT / "results.png")
     args = parser.parse_args()
     try:
         if args.input.resolve() == args.output.resolve():
             raise ValueError("Путь картинки должен отличаться от входного JSON.")
         if args.output.suffix.lower() != ".png":
             raise ValueError("Укажите выходной файл с расширением .png.")
-        result = json.loads(args.input.read_text(encoding="utf-8-sig"))
+        result = read_json(args.input)
         plot_results(result, args.output)
     except ModuleNotFoundError:
         parser.error("Для графика установите библиотеку: python -m pip install -r requirements.txt")

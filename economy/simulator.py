@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from random import Random
-from statistics import mean
 
-from audience import PROFILES, apply_preferences, profile_counts, sample_traits
+from economy.audience import PROFILES, apply_preferences, profile_counts, sample_traits
+from economy.files import OUTPUT, SCENARIOS, read_json, save_json
+from economy.metrics import summarize
 
 MAX_PLAYER_DAYS = 1_000_000
 
@@ -229,19 +229,6 @@ def run_batch(config: dict) -> list[dict]:
     return players
 
 
-def summarize(players: list[dict]) -> dict:
-    """День покупки усредняется только среди купивших."""
-    days = [p["goal_day"] for p in players if p["goal_day"] is not None]
-    return {
-        "goal_reached_percent": 100 * mean(p["goal_reached"] for p in players),
-        "item_owned_percent": 100 * len(days) / len(players),
-        "mean_goal_day": mean(days) if days else None,
-        "mean_earned": mean(p["total_earned"] for p in players),
-        "mean_spent": mean(p["total_spent"] for p in players),
-        "mean_end_gold": mean(p["end_gold"] for p in players),
-    }
-
-
 def build_result(configs: list[dict]) -> dict:
     result = {"summary": [], "runs": []}
     for config in configs:
@@ -266,19 +253,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Симулятор игровой экономики с результатами в JSON."
     )
-    defaults = [Path(__file__).with_name(f"config_{letter}.json") for letter in ("A", "B")]
+    defaults = [SCENARIOS / f"config_{letter}.json" for letter in ("A", "B")]
     parser.add_argument("configs", nargs="*", type=Path, default=defaults)
-    parser.add_argument("--output", type=Path, default=Path("results.json"))
+    parser.add_argument("--output", type=Path, default=OUTPUT / "results.json")
     args = parser.parse_args()
     try:
         if any(path.resolve() == args.output.resolve() for path in args.configs):
             raise ValueError("Путь результата должен отличаться от входных конфигураций.")
-        configs = [json.loads(path.read_text(encoding="utf-8-sig")) for path in args.configs]
+        configs = [read_json(path) for path in args.configs]
         result = build_result(configs)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(
-            json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        save_json(args.output, result)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(f"Сохранено: {args.output.resolve()}")

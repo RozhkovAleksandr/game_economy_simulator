@@ -1,6 +1,7 @@
 import argparse
-import json
 from pathlib import Path
+
+from economy.files import OUTPUT, read_json, save_json
 
 METRICS = (
     "goal_reached_percent",
@@ -38,17 +39,17 @@ def compare(result, a, b):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("result", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("comparison.json"))
+    parser.add_argument("--output", type=Path, default=OUTPUT / "comparison.json")
     args = parser.parse_args()
     try:
-        result = json.loads(args.result.read_text(encoding="utf-8"))
+        result = read_json(args.result)
         names = list(dict.fromkeys(row["economy"] for row in result["summary"]))
         if len(names) != 2:
             raise ValueError("В файле должны быть ровно две экономики с разными именами.")
         if args.result.resolve() == args.output.resolve():
             raise ValueError("Нельзя перезаписывать входной файл.")
         report = compare(result, names[0], names[1])
-        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        save_json(args.output, report)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     for row in report["rows"]:

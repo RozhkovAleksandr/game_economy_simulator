@@ -3,7 +3,7 @@ import sys
 from PySide6.QtCore import QLocale, QTimer
 from PySide6.QtWidgets import QApplication
 
-from desktop.window import Window
+from economy.ui.window import Window
 
 
 def main():

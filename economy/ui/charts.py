@@ -6,8 +6,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from desktop.analysis import NAMES, number
-from desktop.style import COLORS
+from economy.reports.overview import NAMES, number
+from economy.ui.style import COLORS
 
 
 class LineChart(QWidget):

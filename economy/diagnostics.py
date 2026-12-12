@@ -1,6 +1,7 @@
 import argparse
-import json
 from pathlib import Path
+
+from economy.files import read_json
 
 
 def diagnose(result: dict, min_success_percent: float = 50) -> list[dict]:
@@ -50,7 +51,7 @@ def main() -> None:
     if not 0 <= args.min_success <= 100:
         parser.error("--min-success должен быть от 0 до 100")
     try:
-        result = json.loads(args.result.read_text(encoding="utf-8"))
+        result = read_json(args.result)
         warnings = diagnose(result, args.min_success)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(f"Не удалось прочитать результаты: {error}")

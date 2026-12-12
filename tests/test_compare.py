@@ -1,15 +1,14 @@
-import json
 import unittest
-from pathlib import Path
 
-from compare import compare
-from diagnostics import diagnose
-from simulator import build_result
+from economy.compare import compare
+from economy.diagnostics import diagnose
+from economy.files import SCENARIOS, read_json
+from economy.simulator import build_result
 
 
 class ComparisonTests(unittest.TestCase):
     def load(self, name):
-        return json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))
+        return read_json(SCENARIOS / name)
 
     def test_compare(self):
         a = self.load("config_A.json")
@@ -29,11 +28,7 @@ class ComparisonTests(unittest.TestCase):
 
     def test_scenarios(self):
         for filename, code in [("expensive_item", "no_purchases"), ("late_goal", "late_purchases")]:
-            config = json.loads(
-                (Path(__file__).parent / "scenarios" / (filename + ".json")).read_text(
-                    encoding="utf-8"
-                )
-            )
+            config = self.load(filename + ".json")
             warnings = diagnose(build_result([config]))
             self.assertIn(code, [w["code"] for w in warnings])
 

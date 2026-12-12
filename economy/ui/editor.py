@@ -14,15 +14,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from audience import PROFILES, TRAITS
-from desktop.analysis import NAMES, number, read_config
-from desktop.style import COLORS, Selector, button, label, spin
-from price_sweep import DEFAULT_CONFIG
-from simulator import MAX_PLAYER_DAYS, validate
+from economy.audience import PROFILES, TRAITS
+from economy.files import SCENARIOS, read_json
+from economy.reports.overview import NAMES, number
+from economy.simulator import MAX_PLAYER_DAYS, validate
+from economy.ui.style import COLORS, Selector, button, label, spin
 
 
 def default_config():
-    return read_config(DEFAULT_CONFIG.with_name("audience.json"))
+    return read_json(SCENARIOS / "audience.json")
 
 
 class Percent(QDoubleSpinBox):

@@ -1,18 +1,15 @@
 import copy
-import json
 import unittest
 from collections import Counter
-from pathlib import Path
 
-from audience import apply_preferences, profile_counts
-from simulator import build_result, run_batch, run_one, validate
+from economy.audience import apply_preferences, profile_counts
+from economy.files import SCENARIOS, read_json
+from economy.simulator import build_result, run_batch, run_one, validate
 
 
 class AudienceTests(unittest.TestCase):
     def setUp(self):
-        self.config = json.loads(
-            (Path(__file__).parent / "scenarios" / "audience.json").read_text(encoding="utf-8")
-        )
+        self.config = read_json(SCENARIOS / "audience.json")
         self.audience = self.config["audience"]
         self.audience["players"] = 100
 

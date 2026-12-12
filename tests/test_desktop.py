@@ -7,12 +7,11 @@ from unittest.mock import patch
 from PySide6.QtCore import QLocale
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from desktop.analysis import comparison, html_report, read_config, simulate
-from desktop.editor import Editor, default_config
-from desktop.window import Window
-from simulator import run_batch
-
-ROOT = Path(__file__).resolve().parent
+from economy.files import SCENARIOS, read_json
+from economy.reports.overview import comparison, html_report, simulate
+from economy.simulator import run_batch
+from economy.ui.editor import Editor, default_config
+from economy.ui.window import Window
 
 
 class AnalysisTests(unittest.TestCase):
@@ -58,8 +57,8 @@ class DesktopTests(unittest.TestCase):
         editor.shares["saver"].setValue(0)
         with self.assertRaisesRegex(ValueError, "100%"):
             editor.config()
-        for path in [ROOT / "config_A.json", ROOT / "scenarios" / "stochastic_A.json"]:
-            original = read_config(path)
+        for path in [SCENARIOS / "config_A.json", SCENARIOS / "stochastic_A.json"]:
+            original = read_json(path)
             editor.load(original)
             self.assertEqual(run_batch(original), run_batch(editor.config()))
         editor.mode.setCurrentIndex(1)
@@ -116,7 +115,7 @@ class DesktopTests(unittest.TestCase):
             path = Path(folder) / "test.json"
             with patch.object(QFileDialog, "getSaveFileName", return_value=(str(path), "*.json")):
                 w.save_config()
-            self.assertEqual(read_config(path), w.editor.config())
+            self.assertEqual(read_json(path), w.editor.config())
             with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "*.json")):
                 w.open_config()
             self.wait_for_result(w)
@@ -130,4 +129,4 @@ class DesktopTests(unittest.TestCase):
                 self.wait_for_result(w)
                 self.assertTrue(target.is_file())
                 if suffix == "json":
-                    self.assertEqual(read_config(target), w.data.result)
+                    self.assertEqual(read_json(target), w.data.result)

@@ -15,11 +15,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from desktop.analysis import html_report, read_config, save_json, simulate
-from desktop.editor import Editor
-from desktop.experiments import Comparison, Experiment
-from desktop.style import MINT, STYLE, button, icon, label, page
-from desktop.views import Overview, Players
+from economy.files import read_json, save_json
+from economy.reports.overview import html_report, simulate
+from economy.ui.editor import Editor
+from economy.ui.experiments import Comparison, Experiment
+from economy.ui.style import MINT, STYLE, button, icon, label, page
+from economy.ui.views import Overview, Players
 
 
 class Worker(QThread):
@@ -191,7 +192,7 @@ class Window(QMainWindow):
         if not path:
             return
         try:
-            self.editor.load(read_config(path))
+            self.editor.load(read_json(path))
         except (OSError, ValueError, TypeError) as error:
             self.error(error)
             return

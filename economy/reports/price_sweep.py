@@ -1,15 +1,15 @@
 """Проверить, как цена улучшения влияет на решения игроков и успех к сроку."""
 
 import argparse
-import json
 import sys
 from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from simulator import run_batch
+from economy.files import OUTPUT, SCENARIOS, read_json, save_json
+from economy.simulator import run_batch
 
-DEFAULT_CONFIG = Path(__file__).with_name("scenarios") / "stochastic_A.json"
+DEFAULT_CONFIG = SCENARIOS / "stochastic_A.json"
 
 
 def run_sweep(base: dict, prices: list[int]) -> dict:
@@ -108,7 +108,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Эксперимент по цене улучшения.")
     parser.add_argument("config", nargs="?", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--prices", nargs="+", type=int, default=list(range(10, 41)))
-    parser.add_argument("--output-dir", type=Path, default=Path("output/price-sweep"))
+    parser.add_argument("--output-dir", type=Path, default=OUTPUT / "price-sweep")
     args = parser.parse_args()
     table_path = args.output_dir / "results.json"
     plot_path = args.output_dir / "prices.png"
@@ -116,14 +116,12 @@ def main() -> None:
     try:
         if args.config.resolve() in (table_path.resolve(), plot_path.resolve()):
             raise ValueError("Входной конфиг и файлы эксперимента должны иметь разные пути.")
-        base = json.loads(args.config.read_text(encoding="utf-8-sig"))
+        base = read_json(args.config)
         result = run_sweep(base, args.prices)
         args.output_dir.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=args.output_dir) as directory:
             staging = Path(directory)
-            (staging / table_path.name).write_text(
-                json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-            )
+            save_json(staging / table_path.name, result)
             plot_sweep(result, staging / plot_path.name)
             (staging / table_path.name).replace(table_path)
             (staging / plot_path.name).replace(plot_path)

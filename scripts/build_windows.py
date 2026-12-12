@@ -3,13 +3,11 @@
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
-from desktop.style import MINT, icon
-
-ROOT = Path(__file__).resolve().parents[1]
+from economy.files import ROOT, SCENARIOS
+from economy.ui.style import MINT, icon
 
 
 def main():
@@ -39,8 +37,8 @@ def main():
             "--exclude-module",
             "matplotlib",
             "--add-data",
-            f"{ROOT / 'scenarios' / 'audience.json'};scenarios",
-            str(ROOT / "desktop" / "__main__.py"),
+            f"{SCENARIOS / 'audience.json'};scenarios",
+            str(ROOT / "economy" / "__main__.py"),
         ],
         cwd=ROOT,
         check=True,
