@@ -1,0 +1,271 @@
+"""Собрать отчёт по готовым правилам симуляции, сравнения и диагностики."""
+
+import argparse
+import json
+import platform
+import subprocess
+import sys
+from collections import defaultdict
+from math import ceil
+from pathlib import Path
+from statistics import median
+from tempfile import TemporaryDirectory
+from time import perf_counter
+
+from compare import compare
+from diagnostics import diagnose
+from plot_results import plot_results
+from simulator import build_result
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_CONFIGS = [ROOT / "scenarios" / f"stochastic_{tag}.json" for tag in ("A", "B")]
+CONTROL_CONFIGS = (
+    ROOT / "config_A.json",
+    ROOT / "scenarios" / "expensive_item.json",
+    ROOT / "scenarios" / "late_goal.json",
+)
+DECISION_LABELS = {
+    "faster": "Купить улучшение, чтобы сократить число выплат",
+    "no_speedup": "Копить дальше. Улучшение даёт равный или более долгий путь",
+    "deadline": "Копить дальше. Выплаты с улучшением выходят за срок",
+    "goal_affordable": "Купить цель сразу",
+    "no_payouts": "Пропустить улучшение при нулевой вероятности выплаты",
+}
+
+
+def load_config(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def write_json(path: Path, value: dict) -> None:
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def distribution(balances: list[int]) -> tuple[int, float, int]:
+    """P10 и P90 по ближайшему рангу, P50 — обычная медиана."""
+    ordered = sorted(balances)
+    return (
+        ordered[ceil(len(ordered) / 10) - 1],
+        median(ordered),
+        ordered[ceil(len(ordered) * 0.9) - 1],
+    )
+
+
+def table_row(*values: object) -> str:
+    cells = [str(value).replace("|", "\\|").replace("\n", " ") for value in values]
+    return "| " + " | ".join(cells) + " |"
+
+
+def number(value: int | float | None) -> str:
+    return "—" if value is None else f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
+    rows = {(row["economy"], row["profile"]): row for row in result["summary"]}
+    report = [
+        "# Отчёт о симуляции",
+        "",
+        "[График баланса и прогресса](progress.png) · [A/B по шести метрикам](comparison.json) · "
+        "[Истории и параметры игроков](results.json)",
+        "",
+        "## Итоги по профилям",
+        "",
+        "| Экономика | Профиль | Игроков | Купили в срок, % | Купили за весь прогон, % | "
+        "День покупки среди купивших | Остаток P10 | Медиана | P90 |",
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    examples = []
+    for run in result["runs"]:
+        name = run["config"]["name"]
+        balances = defaultdict(list)
+        decisions = {}
+        for player in run["players"]:
+            balances[player["profile"]].append(player["end_gold"])
+            for step in player["history"]:
+                decision = step.get("upgrade_decision")
+                if decision is not None:
+                    decisions.setdefault(decision["reason"], (player["session"], step, decision))
+        for profile, amounts in balances.items():
+            row = rows[name, profile]
+            metrics = (
+                row["goal_reached_percent"],
+                row["item_owned_percent"],
+                row["mean_goal_day"],
+                *distribution(amounts),
+            )
+            report.append(table_row(name, profile, len(amounts), *(number(v) for v in metrics)))
+        for reason, (session, step, decision) in decisions.items():
+            examples.append(
+                table_row(
+                    name,
+                    session,
+                    step["day"],
+                    step["balance_before"] + step["earned"],
+                    decision["days_left"],
+                    number(decision["payouts_without_upgrade"]),
+                    number(decision["payouts_with_upgrade"]),
+                    DECISION_LABELS[reason],
+                )
+            )
+    report.extend(["", "P10 и P90 показывают нижний и верхний пороги итогового золота по игрокам."])
+    if examples:
+        report.extend(
+            [
+                "",
+                "## Решения адаптивного инвестора",
+                "",
+                "По одному примеру каждой причины для экономики. Баланс указан после дневной награды.",
+                "",
+                "| Экономика | Сессия | День | Золото | Дней до срока | Выплат без улучшения | "
+                "Выплат с улучшением | Решение |",
+                "|---|---:|---:|---:|---:|---:|---:|---|",
+                *examples,
+            ]
+        )
+    report.extend(["", "## Диагностика прогона", ""])
+    warnings = diagnose(result)
+    if warnings:
+        report.extend(f"- {w['economy']} / `{w['profile']}`. {w['message']}" for w in warnings)
+    else:
+        report.append("Предупреждений нет.")
+    report.extend(
+        [
+            "",
+            "## Контрольные сценарии",
+            "",
+            "[Конфиги, истории и фактические сигналы](diagnostic-controls.json).",
+            "",
+            "| Экономика | Коды сработавших сигналов |",
+            "|---|---|",
+        ]
+    )
+    for run in controls["runs"]:
+        name = run["config"]["name"]
+        codes = sorted({w["code"] for w in controls["warnings"] if w["economy"] == name})
+        report.append(table_row(name, ", ".join(codes) or "—"))
+    if benchmark is not None:
+        report.extend(
+            [
+                "",
+                "## Замер производительности",
+                "",
+                f"{benchmark['players']} игроков × {benchmark['config']['days']} дней. "
+                f"Симуляция с записью JSON заняла {number(benchmark['seconds'])} с "
+                f"при лимите {benchmark['limit_seconds']} с. [Условия замера](benchmark.json).",
+            ]
+        )
+    return "\n".join(report) + "\n"
+
+
+def run_benchmark() -> dict:
+    config = load_config(DEFAULT_CONFIGS[0])
+    config.update(days=30, players_per_profile=ceil(10_000 / len(config["profiles"])))
+    config["goal"]["by_day"] = config["days"]
+    players = config["players_per_profile"] * len(config["profiles"])
+    limit_seconds = 300
+    with TemporaryDirectory() as directory:
+        config_path = Path(directory) / "benchmark-config.json"
+        result_path = Path(directory) / "benchmark-results.json"
+        write_json(config_path, config)
+        started = perf_counter()
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "simulator.py"),
+                str(config_path),
+                "--output",
+                str(result_path),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=limit_seconds,
+        )
+        elapsed = perf_counter() - started
+        result_size = result_path.stat().st_size
+    return {
+        "config": config,
+        "players": players,
+        "seconds": round(elapsed, 3),
+        "limit_seconds": limit_seconds,
+        "within_limit": elapsed <= limit_seconds,
+        "json_size_bytes": result_size,
+        "platform": platform.platform(),
+        "processor": platform.processor(),
+        "python": platform.python_version(),
+    }
+
+
+def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(
+        description="Отчёт по двум экономикам с графиком и проверками."
+    )
+    parser.add_argument("configs", nargs="*", type=Path, help="Два JSON для сравнения A/B.")
+    parser.add_argument("--output-dir", type=Path, default=Path("output/acceptance"))
+    parser.add_argument(
+        "--diagnostic-case",
+        action="append",
+        type=Path,
+        help="Свой контрольный JSON вместо базового набора. Повторите для каждого сценария.",
+    )
+    parser.add_argument(
+        "--benchmark", action="store_true", help="Замерить 10 002 игрока × 30 дней."
+    )
+    args = parser.parse_args()
+    inputs = args.configs or DEFAULT_CONFIGS
+    control_inputs = args.diagnostic_case or CONTROL_CONFIGS
+    files = [
+        "results.json",
+        "comparison.json",
+        "diagnostic-controls.json",
+        "progress.png",
+        "report.md",
+    ]
+    if args.benchmark:
+        files.append("benchmark.json")
+    outputs = {(args.output_dir / name).resolve() for name in files}
+    try:
+        if len(inputs) != 2:
+            raise ValueError("Укажите два JSON для сравнения A/B.")
+        if outputs.intersection(path.resolve() for path in (*inputs, *control_inputs)):
+            raise ValueError("Папка отчёта содержит входную конфигурацию с именем файла отчёта.")
+
+        configs = [load_config(path) for path in inputs]
+        result = build_result(configs)
+        comparison = compare(result, configs[0]["name"], configs[1]["name"])
+        controls = build_result([load_config(path) for path in control_inputs])
+        if len({run["config"]["name"] for run in controls["runs"]}) != len(controls["runs"]):
+            raise ValueError("Задайте разные name для контрольных сценариев.")
+        controls["warnings"] = diagnose(controls)
+        benchmark = run_benchmark() if args.benchmark else None
+
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=args.output_dir) as directory:
+            staging = Path(directory)
+            write_json(staging / "results.json", result)
+            write_json(staging / "comparison.json", comparison)
+            write_json(staging / "diagnostic-controls.json", controls)
+            plot_results(result, staging / "progress.png")
+            (staging / "report.md").write_text(
+                render_report(result, controls, benchmark), encoding="utf-8"
+            )
+            if benchmark is not None:
+                write_json(staging / "benchmark.json", benchmark)
+            for name in files:
+                (staging / name).replace(args.output_dir / name)
+    except ModuleNotFoundError:
+        parser.error(
+            "Для графика установите зависимости: python -m pip install -r requirements.txt"
+        )
+    except subprocess.TimeoutExpired:
+        parser.error("Массовый прогон не уложился в 300 секунд.")
+    except subprocess.CalledProcessError as error:
+        parser.error(error.stderr.decode("utf-8", errors="replace").strip() or str(error))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(str(error))
+    print(f"Отчёт сохранён — {(args.output_dir / 'report.md').resolve()}")
+
+
+if __name__ == "__main__":
+    main()

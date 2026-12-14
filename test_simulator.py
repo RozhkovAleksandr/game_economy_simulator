@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from plot_results import goal_progress
+from run_report import distribution
 from simulator import build_result, run_batch, run_one, summarize, validate
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +39,16 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(player["goal_day"], 4)
         self.assertTrue(player["goal_reached"])
         self.assertTrue(player["history"][1]["bought_upgrade"])
+        self.assertEqual(
+            player["history"][1]["upgrade_decision"],
+            {
+                "buy": True,
+                "reason": "faster",
+                "days_left": 2,
+                "payouts_without_upgrade": 3,
+                "payouts_with_upgrade": 2,
+            },
+        )
         self.assertEqual([step["earned"] for step in player["history"]], [10, 10, 25, 25, 25])
 
     def test_adaptive_investor_saves_when_upgrade_ties_or_would_miss_deadline(self):
@@ -47,6 +59,13 @@ class EconomyTests(unittest.TestCase):
                 self.assertFalse(any(step["bought_upgrade"] for step in player["history"]))
                 self.assertEqual(player["goal_day"], 5)
                 self.assertEqual(player["goal_reached"], reaches_goal)
+                decision = next(
+                    step["upgrade_decision"]
+                    for step in player["history"]
+                    if "upgrade_decision" in step
+                )
+                self.assertEqual(decision["reason"], "no_speedup" if reaches_goal else "deadline")
+                self.assertFalse(decision["buy"])
 
     def test_adaptive_investor_buys_affordable_goal_and_stops_shopping(self):
         self.a["start_gold"] = 50
@@ -75,6 +94,12 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(batch, run_batch(self.a))
         self.assertEqual(len(batch), 6)
         self.assertEqual([p["session"] for p in batch], [1, 2, 3, 1, 2, 3])
+
+    def test_report_distributions_and_progress_include_missed_goals(self):
+        self.assertEqual(distribution([15]), (15, 15, 15))
+        self.assertEqual(distribution(list(range(10))), (0, 4.5, 8))
+        players = [{"goal_day": day} for day in (1, 3, None, None)]
+        self.assertEqual(goal_progress(players, 4), [0, 25, 25, 50, 50])
 
     def test_random_rewards_vary_by_session_and_pair_across_economies(self):
         self.a.update(reward_probability=0.8, seed=20261113, players_per_profile=12)
