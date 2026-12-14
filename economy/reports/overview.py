@@ -5,12 +5,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
 
+from economy.audience import NAMES
 from economy.compare import compare
 from economy.diagnostics import diagnose
 from economy.metrics import distribution, goal_progress, summarize
 from economy.simulator import build_result
 
-NAMES = {"saver": "Накопитель", "investor": "Инвестор", "adaptive_investor": "Адаптивный"}
 METRICS = {
     "goal_reached_percent": "В срок, %",
     "item_owned_percent": "За весь период, %",
@@ -21,7 +21,7 @@ METRICS = {
     "mean_end_gold": "Остаток",
 }
 CHARTS = {
-    "goal": "Купили цель, %",
+    "goal": "Купили предмет, %",
     "balance": "Средний остаток золота",
     "upgrade": "Купили улучшение, %",
 }
@@ -60,29 +60,25 @@ class Simulation:
 
 def inspect_result(result, rows, config):
     issues = []
+    late = rows["all"]["item_owned_percent"] - rows["all"]["goal_reached_percent"]
+    if late > 1e-9:
+        issues.append(
+            f"Ещё {number(late)}% игроков купили предмет после срока. Попробуйте дать им больше времени."
+        )
     for warning in diagnose(result):
         key = warning["profile"]
         row = rows[key]
         title = NAMES[key]
-        if warning["code"] == "late_purchases":
-            late = row["item_owned_percent"] - row["goal_reached_percent"]
-            issues.append(
-                f"{title} · {number(late)}% купили цель после срока. Проверьте срок и награду."
-            )
-        elif warning["code"] == "no_purchases":
-            issues.append(
-                f"{title} · За весь период цель купили 0%. Проверьте цену и доступный доход."
-            )
-        else:
+        if warning["code"] == "no_purchases":
+            issues.append(f"{title} · Никто не купил предмет. Проверьте цену и дневную награду.")
+        elif warning["code"] == "low_success":
             reached = number(row["goal_reached_percent"])
             issues.append(
-                f"{title} · В срок успели {reached}% при пороге 50%. Попробуйте снизить цену цели."
+                f"{title} · Только {reached}% успели в срок. Попробуйте снизить цену предмета."
             )
     for key, row in rows.items():
         if key in ("investor", "adaptive_investor") and row["upgrade_bought_percent"] == 0:
-            issues.append(
-                f"{NAMES[key]} · Улучшение купили 0%. Сравните цены во вкладке «Эксперимент»."
-            )
+            issues.append(f"{NAMES[key]} · Никто не купил улучшение. Попробуйте снизить его цену.")
     rates = [r["goal_reached_percent"] for p, r in rows.items() if p != "all"]
     gap = max(rates) - min(rates)
     if gap >= 20:
@@ -91,7 +87,7 @@ def inspect_result(result, rows, config):
         )
     if config["item"]["price"] and rows["all"]["p50"] >= 2 * config["item"]["price"]:
         issues.append(
-            "Медианный остаток достигает двух цен цели. Проверьте, нужны ли дополнительные траты после покупки."
+            "Как минимум у половины игроков осталось золота ещё на две покупки. Проверьте, на что его можно потратить."
         )
     return issues
 

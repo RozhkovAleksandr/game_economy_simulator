@@ -6,6 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from economy.audience import NAMES
 from economy.files import OUTPUT, SCENARIOS, read_json, save_json
 from economy.simulator import run_batch
 
@@ -73,7 +74,7 @@ def plot_sweep(result: dict, output: Path) -> None:
                 ax.plot(
                     [row["price"] for row in rows],
                     [row[metric] for row in rows],
-                    label=profile,
+                    label=NAMES.get(profile, profile),
                     linestyle=("-", "--", ":")[index],
                     marker=("o", "s", "^")[index],
                     markersize=3,

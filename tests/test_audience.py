@@ -109,3 +109,40 @@ class AudienceTests(unittest.TestCase):
             del legacy["audience"]
             expected = run_one(legacy, player["profile"], session=player["session"])
             self.assertEqual(player, dict(expected, session=player["session"]))
+
+    def test_direct_counts_do_not_round_small_groups(self):
+        counts = {"saver": 1, "investor": 0, "adaptive_investor": 1001}
+        self.config["audience"] = {"counts": counts}
+        self.assertEqual(profile_counts(self.config), {"saver": 1, "adaptive_investor": 1001})
+        for invalid in (
+            {},
+            "1000",
+            dict(counts, saver=1.2),
+            dict(counts, saver=True),
+            dict(counts, investor=-1),
+            dict.fromkeys(counts, 0),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                validate(dict(self.config, audience={"counts": invalid}))
+        with self.assertRaises(ValueError):
+            validate(dict(self.config, audience={"counts": counts, "players": 1002}))
+
+    def test_mixed_rules_keep_strict_profiles_unchanged(self):
+        self.config["reward_probability"] = 1
+        self.config["audience"] = {"counts": dict.fromkeys(self.config["profiles"], 2)}
+        baseline = run_batch(self.config)
+        self.config["audience"]["traits"] = {
+            "adaptive_investor": {"rationality": [0, 0], "investment": [0, 0]}
+        }
+        players = run_batch(self.config)
+        self.assertEqual(players[:4], baseline[:4])
+        self.assertFalse(players[0]["history"][1]["bought_upgrade"])
+        self.assertTrue(players[2]["history"][1]["bought_upgrade"])
+        self.assertTrue(baseline[-1]["history"][1]["bought_upgrade"])
+        self.assertFalse(players[-1]["history"][1]["bought_upgrade"])
+        self.assertEqual(run_batch(self.config), players)
+        self.config["audience"]["traits"]["unknown"] = self.config["audience"]["traits"][
+            "adaptive_investor"
+        ]
+        with self.assertRaisesRegex(ValueError, "traits"):
+            validate(self.config)

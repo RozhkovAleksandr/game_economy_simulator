@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
+from economy.audience import NAMES
 from economy.files import OUTPUT, read_json
 from economy.metrics import goal_progress
 
@@ -56,7 +57,7 @@ def plot_results(result: dict, output: Path) -> None:
                     linewidth=2,
                     color=colors[profile],
                     linestyle=styles.get(profile, "-"),
-                    label=f"{profile} · игроков: {len(players)}",
+                    label=f"{NAMES.get(profile, profile)} · {len(players)} чел.",
                 )
                 progress_ax.step(
                     range(config["days"] + 1),

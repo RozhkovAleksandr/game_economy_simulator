@@ -69,7 +69,14 @@ def validate(config: dict) -> None:
     if type(goal.get("by_day")) is not int or not 1 <= goal["by_day"] <= config["days"]:
         raise ValueError("goal.by_day: срок должен быть от 1 до days включительно.")
     if config["days"] * sum(profile_counts(config).values()) > MAX_PLAYER_DAYS:
-        raise ValueError(f"Лимит расчёта — {MAX_PLAYER_DAYS:,} дней игроков.")
+        if config["days"] > MAX_PLAYER_DAYS:
+            raise ValueError(
+                f"Лимит для одного игрока — {MAX_PLAYER_DAYS} дней. Сократите число дней."
+            )
+        raise ValueError(
+            f"Лимит для такой длительности — {MAX_PLAYER_DAYS // config['days']} чел. "
+            "Уменьшите аудиторию или число дней."
+        )
 
 
 def payouts_needed(missing_gold: int, reward: int) -> int | None:
@@ -114,10 +121,10 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     reward_probability = config.get("reward_probability", 1)
     # Одинаковый seed и номер сессии дают одни и те же броски в A и B.
     rng = Random(f"{config['seed']}:{session}") if 0 < reward_probability < 1 else None
-    ranges = config.get("audience", {}).get("traits")
+    ranges = config.get("audience", {}).get("traits", {}).get(profile)
     traits = None
     if ranges is not None:
-        traits = sample_traits(ranges[profile], config["seed"], profile, session)
+        traits = sample_traits(ranges, config["seed"], profile, session)
         choices = Random(f"choices:{config['seed']}:{profile}:{session}")
     strict_investor = profile == "investor" and traits is None
     balance = config["start_gold"]

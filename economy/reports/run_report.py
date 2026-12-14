@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
+from economy.audience import NAMES
 from economy.compare import compare
 from economy.diagnostics import diagnose
 from economy.files import OUTPUT, ROOT, SCENARIOS, read_json, save_json
@@ -75,7 +76,9 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
                 row["mean_goal_day"],
                 *distribution(amounts),
             )
-            report.append(table_row(name, profile, len(amounts), *(number(v) for v in metrics)))
+            report.append(
+                table_row(name, NAMES[profile], len(amounts), *(number(v) for v in metrics))
+            )
         for (profile, reason, buy), (session, step, decision) in decisions.items():
             outcome = "Купил" if buy else "Пропустил"
             if "buy_probability" in decision:
@@ -83,7 +86,7 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
             examples.append(
                 table_row(
                     name,
-                    profile,
+                    NAMES[profile],
                     session,
                     step["day"],
                     step["balance_before"] + step["earned"],
@@ -112,7 +115,7 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
     report.extend(["", "## Диагностика прогона", ""])
     warnings = diagnose(result)
     if warnings:
-        report.extend(f"- {w['economy']} / `{w['profile']}`. {w['message']}" for w in warnings)
+        report.extend(f"- {w['economy']} / {NAMES[w['profile']]}. {w['message']}" for w in warnings)
     else:
         report.append("Предупреждений нет.")
     report.extend(

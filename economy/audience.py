@@ -2,12 +2,13 @@
 
 from random import Random
 
-PROFILES = ("saver", "investor", "adaptive_investor")
+NAMES = {"saver": "Накопитель", "investor": "Инвестор", "adaptive_investor": "Умный игрок"}
+PROFILES = tuple(NAMES)
 TRAITS = ("rationality", "investment")
 
 
 def profile_counts(config: dict) -> dict[str, int]:
-    """Распределить целых игроков по наибольшим остаткам, сохраняя размер выборки."""
+    """Прочитать количество игроков, в том числе из старых сценариев с процентами."""
     profiles = config["profiles"]
     if "audience" not in config:
         count = config.get("players_per_profile")
@@ -20,6 +21,29 @@ def profile_counts(config: dict) -> dict[str, int]:
     audience = config["audience"]
     if not isinstance(audience, dict):
         raise ValueError("audience: требуется объект.")
+    if "counts" in audience:
+        if "players" in audience or "shares" in audience:
+            raise ValueError("audience.counts нельзя совмещать с players и shares.")
+        counts = audience["counts"]
+        if (
+            not isinstance(counts, dict)
+            or counts.keys() != set(profiles)
+            or any(type(n) is not int or n < 0 for n in counts.values())
+            or not any(counts.values())
+        ):
+            raise ValueError(
+                "audience.counts: укажите число игроков каждой группы и хотя бы одного игрока."
+            )
+    else:
+        counts = counts_from_shares(profiles, audience)
+
+    if "traits" in audience:
+        validate_traits(audience["traits"], profiles, config.get("seed"))
+    return {p: counts[p] for p in profiles if counts[p]}
+
+
+def counts_from_shares(profiles, audience):
+    """Распределить остатки после округления, сохраняя общий размер выборки."""
     total = audience.get("players")
     if type(total) is not int or total <= 0:
         raise ValueError("audience.players: требуется целое число больше нуля.")
@@ -32,30 +56,30 @@ def profile_counts(config: dict) -> dict[str, int]:
     ):
         raise ValueError("audience.shares: укажите целые доли профилей в сумме 100%.")
 
-    # Отсутствие traits оставляет эталонные стратегии даже при разных размерах групп.
-    if "traits" in audience:
-        if "seed" not in config:
-            raise ValueError("seed: укажите начальное значение для решений игроков.")
-        traits = audience["traits"]
-        if not isinstance(traits, dict) or traits.keys() != set(profiles):
-            raise ValueError("audience.traits: укажите характеристики всех профилей.")
-        for profile, ranges in traits.items():
-            if not isinstance(ranges, dict) or ranges.keys() != set(TRAITS):
-                raise ValueError(f"audience.traits.{profile}: нужны rationality и investment.")
-            for key, bounds in ranges.items():
-                if (
-                    not isinstance(bounds, list)
-                    or len(bounds) != 2
-                    or any(type(n) not in (int, float) for n in bounds)
-                    or not 0 <= bounds[0] <= bounds[1] <= 1
-                ):
-                    raise ValueError(f"{profile}.{key}: нужен диапазон 0 ≤ минимум ≤ максимум ≤ 1.")
-
     counts = {p: total * shares[p] // 100 for p in profiles}
     order = sorted(profiles, key=lambda p: total * shares[p] % 100, reverse=True)
     for profile in order[: total - sum(counts.values())]:
         counts[profile] += 1
-    return {p: n for p, n in counts.items() if n}
+    return counts
+
+
+def validate_traits(traits, profiles, seed):
+    """Группы без индивидуальных настроек сохраняют собственные строгие правила."""
+    if seed is None:
+        raise ValueError("seed: укажите начальное значение для решений игроков.")
+    if not isinstance(traits, dict) or not traits or not traits.keys() <= set(profiles):
+        raise ValueError("audience.traits: укажите характеристики выбранных профилей.")
+    for profile, ranges in traits.items():
+        if not isinstance(ranges, dict) or ranges.keys() != set(TRAITS):
+            raise ValueError(f"audience.traits.{profile}: нужны rationality и investment.")
+        for key, bounds in ranges.items():
+            if (
+                not isinstance(bounds, list)
+                or len(bounds) != 2
+                or any(type(n) not in (int, float) for n in bounds)
+                or not 0 <= bounds[0] <= bounds[1] <= 1
+            ):
+                raise ValueError(f"{profile}.{key}: нужен диапазон 0 ≤ минимум ≤ максимум ≤ 1.")
 
 
 def sample_traits(ranges: dict, seed: int, profile: str, session: int) -> dict:
@@ -64,7 +88,7 @@ def sample_traits(ranges: dict, seed: int, profile: str, session: int) -> dict:
 
 
 def apply_preferences(decision: dict, traits: dict, draw: float) -> dict:
-    """С вероятностью r следовать расчёту, иначе выбирать по склонности к инвестициям."""
+    """С вероятностью r выбрать по расчёту, иначе купить улучшение с шансом investment."""
     recommended = decision["buy"]
     r = traits["rationality"]
     probability = r * recommended + (1 - r) * traits["investment"]
