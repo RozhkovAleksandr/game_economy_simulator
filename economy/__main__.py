@@ -3,6 +3,7 @@ import sys
 from PySide6.QtCore import QLocale, QTimer
 from PySide6.QtWidgets import QApplication
 
+from economy.ui.behavior import BehaviorDialog
 from economy.ui.window import Window
 
 
@@ -20,7 +21,12 @@ def main():
             if window.worker is not None:
                 QTimer.singleShot(50, check)
                 return
-            ok = window.data is not None and not window.grab().isNull()
+            dialog = BehaviorDialog(window.editor.traits, window)
+            ok = (
+                window.data is not None
+                and not window.grab().isNull()
+                and not dialog.grab().isNull()
+            )
             app.exit(0 if ok else 1)
 
         QTimer.singleShot(0, check)

@@ -3,8 +3,6 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
-    QCheckBox,
-    QDoubleSpinBox,
     QGridLayout,
     QHBoxLayout,
     QLineEdit,
@@ -14,33 +12,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from economy.audience import PROFILES, TRAITS
+from economy.audience import NAMES, PROFILES, profile_counts
 from economy.files import SCENARIOS, read_json
-from economy.reports.overview import NAMES, number
+from economy.reports.overview import number
 from economy.simulator import MAX_PLAYER_DAYS, validate
-from economy.ui.style import COLORS, Selector, button, label, spin
+from economy.ui.behavior import RULES, BehaviorDialog
+from economy.ui.style import COLORS, Percent, button, label, spin
 
 
 def default_config():
-    return read_json(SCENARIOS / "audience.json")
-
-
-class Percent(QDoubleSpinBox):
-    def __init__(self):
-        super().__init__()
-        self.setRange(0, 100)
-        self.setDecimals(6)
-        self.setSuffix(" %")
-        self.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-
-    def textFromValue(self, value):
-        return (
-            self.locale().toString(value, "f", 6).rstrip("0").rstrip(self.locale().decimalPoint())
-        )
-
-    def probability(self):
-        return round(self.value() / 100, 8)
+    return read_json(SCENARIOS / "default.json")
 
 
 def form_tab(tabs, title):
@@ -86,6 +67,7 @@ class Editor(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setDrawBase(False)
         layout.addWidget(self.tabs)
+        self.traits = {}
         self.economy_tab()
         self.audience_tab()
 
@@ -104,20 +86,21 @@ class Editor(QWidget):
             widget.valueChanged.connect(self.refresh)
         for widget in (self.name, self.item, self.upgrade, self.seed):
             widget.textChanged.connect(self.refresh)
-        self.mode.currentIndexChanged.connect(self.refresh)
         self.load(default_config())
 
     def economy_tab(self):
         form = form_tab(self.tabs, "Экономика")
         section(form, "СЦЕНАРИЙ")
         self.name = QLineEdit()
+        self.name.setPlaceholderText("Название сценария")
         form.addWidget(self.name)
         self.days = field(form, "Дней симуляции", spin(1, MAX_PLAYER_DAYS))
-        self.seed = field(form, "Seed", QLineEdit())
+        self.seed = field(form, "Код повтора (Seed)", QLineEdit())
         self.seed.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.seed.setToolTip(
-            "Одинаковый seed повторяет случайные события в сравниваемых сценариях."
+            "Оставьте этот код, чтобы повторить расчёт с теми же случайными числами."
         )
+        self.seed.caption.setToolTip(self.seed.toolTip())
         section(form, "ДОХОД")
         self.start = field(form, "Стартовое золото", spin())
         self.reward = field(form, "Награда за день", spin())
@@ -125,83 +108,79 @@ class Editor(QWidget):
         section(form, "ЦЕЛЬ")
         self.item = field(form, "Предмет", QLineEdit())
         self.price = field(form, "Цена предмета", spin())
-        self.deadline = field(form, "Успеть к дню", spin(1, MAX_PLAYER_DAYS))
+        self.deadline = field(form, "Купить к дню", spin(1, MAX_PLAYER_DAYS))
         section(form, "УЛУЧШЕНИЕ")
         self.upgrade = field(form, "Название", QLineEdit())
         self.cost = field(form, "Цена улучшения", spin())
-        self.after = field(form, "Новая награда", spin())
+        self.after = field(form, "Награда после покупки", spin())
         self.after.setToolTip("Полный размер награды со следующего дня после покупки улучшения.")
         form.addStretch()
 
     def audience_tab(self):
         form = form_tab(self.tabs, "Аудитория")
-        section(form, "ПОВЕДЕНИЕ")
-        self.mode = Selector()
-        self.mode.addItems(
-            ["Индивидуальные предпочтения", "Эталонные стратегии", "Эталонные · равные группы"]
+        section(form, "СОСТАВ АУДИТОРИИ")
+        hint = label(
+            "Введите число игроков для каждой группы. Укажите 0, чтобы исключить группу.", "muted"
         )
-        form.addWidget(self.mode)
-        self.total = field(form, "Всего игроков", spin(1, MAX_PLAYER_DAYS))
-        self.per_group = field(form, "В каждом профиле", spin(1, MAX_PLAYER_DAYS))
-        self.per_group.setValue(1000)
+        hint.setWordWrap(True)
+        form.addWidget(hint)
+        self.counts = {}
         self.shares = {}
-        self.selected = {}
-        self.bounds = {}
-        self.hint = label("", "muted")
-        self.hint.setWordWrap(True)
-        form.addWidget(self.hint)
-        for key in PROFILES:
-            grid = QGridLayout()
-            grid.setContentsMargins(0, 8, 0, 4)
-            grid.setSpacing(6)
+        self.descriptions = {}
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(9)
+        grid.setColumnStretch(0, 1)
+        for col, caption in enumerate(("Группа", "Игроков", "Доля")):
+            align = Qt.AlignmentFlag.AlignLeft if col == 0 else Qt.AlignmentFlag.AlignRight
+            grid.addWidget(label(caption, "muted"), 0, col, align)
+        for i, key in enumerate(PROFILES):
+            row = 1 + i * 3
             title = label(NAMES[key])
             title.setStyleSheet(f"color:{COLORS[key]}; font-weight:600")
-            grid.addWidget(title, 0, 0, 1, 2)
-            self.shares[key] = spin(0, 100, " %")
-            self.shares[key].setFixedWidth(72)
-            grid.addWidget(self.shares[key], 0, 2)
-            self.selected[key] = QCheckBox("Вкл.")
-            self.selected[key].toggled.connect(self.refresh)
-            grid.addWidget(self.selected[key], 0, 2)
-            self.bounds[key] = {}
-            for row, (trait, caption) in enumerate(
-                zip(TRAITS, ("Рациональность", "Инвестиции")), 1
-            ):
-                grid.addWidget(label(caption, "muted"), row, 0)
-                pair = [Percent(), Percent()]
-                for column, control in enumerate(pair, 1):
-                    control.setFixedWidth(72)
-                    control.setToolTip("Минимум" if column == 1 else "Максимум")
-                    grid.addWidget(control, row, column)
-                self.bounds[key][trait] = pair
-            grid.setColumnStretch(0, 1)
-            form.addLayout(grid)
+            grid.addWidget(title, row, 0)
+            self.counts[key] = spin(0, MAX_PLAYER_DAYS)
+            self.counts[key].setFixedWidth(100)
+            self.counts[key].setAccessibleName(f"Число игроков в группе «{NAMES[key]}»")
+            title.setBuddy(self.counts[key])
+            grid.addWidget(self.counts[key], row, 1)
+            self.shares[key] = label("", "muted")
+            self.shares[key].setMinimumWidth(54)
+            self.shares[key].setAlignment(
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            grid.addWidget(self.shares[key], row, 2)
+            self.descriptions[key] = label("", "muted")
+            self.descriptions[key].setWordWrap(True)
+            grid.addWidget(self.descriptions[key], row + 1, 0, 1, 3)
+            grid.setRowMinimumHeight(row + 2, 4)
+        form.addLayout(grid)
+        self.total = label("", "heading")
+        form.addWidget(self.total)
+        form.addSpacing(8)
+        self.customize = button("Настроить поведение")
+        self.customize.clicked.connect(self.customize_behavior)
+        form.addWidget(self.customize)
         reset = button("Сбросить аудиторию", "reset")
         reset.clicked.connect(lambda: self.load_audience(default_config()))
         form.addWidget(reset)
         form.addStretch()
 
+    def customize_behavior(self):
+        dialog = BehaviorDialog(self.traits, self)
+        if dialog.exec():
+            settings = dialog.settings()
+            if settings != self.traits:
+                self.traits = settings
+                self.refresh()
+        dialog.deleteLater()
+
     def load_audience(self, config):
-        defaults = default_config()["audience"]
-        audience = config.get("audience", {})
-        self.profile_order = list(config["profiles"])
-        self.mode.setCurrentIndex(0 if "traits" in audience else 1 if audience else 2)
-        count = len(self.profile_order)
-        self.per_group.setValue(
-            config.get("players_per_profile", max(1, audience.get("players", 1) // count))
-        )
-        self.total.setValue(audience.get("players", self.per_group.value() * count))
-        for key in PROFILES:
-            chosen = key in self.profile_order
-            self.selected[key].setChecked(chosen)
-            share = 0
-            if chosen:
-                share = 100 // count + (self.profile_order.index(key) < 100 % count)
-            self.shares[key].setValue(audience.get("shares", {}).get(key, share))
-            ranges = audience.get("traits", {}).get(key, defaults["traits"][key])
-            for trait, pair in self.bounds[key].items():
-                for control, value in zip(pair, ranges[trait]):
-                    control.setValue(value * 100)
+        counts = profile_counts(config)
+        self.traits = config.get("audience", {}).get("traits", {})
+        self.profile_order = list(dict.fromkeys([*config["profiles"], *PROFILES]))
+        for key, control in self.counts.items():
+            control.setValue(counts.get(key, 0))
         self.refresh()
 
     def load(self, config):
@@ -227,38 +206,47 @@ class Editor(QWidget):
         self.load_audience(config)
 
     def refresh(self):
-        mode = self.mode.currentIndex()
-        equal = mode == 2
-        for control, visible in ((self.total, not equal), (self.per_group, equal)):
-            control.setVisible(visible)
-            control.caption.setVisible(visible)
+        total = sum(control.value() for control in self.counts.values())
+        self.total.setText(f"Всего игроков   {number(total)}")
         for key in PROFILES:
-            self.shares[key].setVisible(not equal)
-            self.selected[key].setVisible(equal)
-            for pair in self.bounds[key].values():
-                for control in pair:
-                    control.setEnabled(mode == 0 and self.shares[key].value() > 0)
-        total = self.total.value()
-        if equal:
-            total = self.per_group.value() * sum(c.isChecked() for c in self.selected.values())
-        shares = sum(s.value() for s in self.shares.values())
-        self.hint.setText(
-            "Диапазоны от минимума до максимума. Рациональность — шанс следовать расчёту. Инвестиции — шанс покупки в остальных случаях."
-            if mode == 0
-            else "Накопитель копит на цель. Инвестор сначала покупает улучшение. Адаптивный сравнивает число выплат до цели."
+            count = self.counts[key].value()
+            share = 100 * count / total if total else 0
+            self.shares[key].setText(f"{number(share)}%" if total else "—")
+            description = RULES[key]
+            if key in self.traits:
+                lo, hi = self.traits[key]["rationality"]
+                chance = number(lo * 100) if lo == hi else f"{number(lo * 100)}–{number(hi * 100)}"
+                description = f"Рассчитывает выгоду в {chance}% случаев."
+            self.descriptions[key].setText(description)
+        self.problem = ""
+        if not total:
+            self.problem = "В «Аудитории» добавьте хотя бы одного игрока."
+        elif self.deadline.value() > self.days.value():
+            self.problem = "Срок покупки выходит за пределы симуляции. Увеличьте число дней или сократите срок."
+        elif total * self.days.value() > MAX_PLAYER_DAYS:
+            limit = MAX_PLAYER_DAYS // self.days.value()
+            self.problem = f"Для выбранной длительности уменьшите аудиторию до {number(limit)} чел."
+        self.status.setText(
+            self.problem or f"Игроков  {number(total)}     ·     Дней  {number(self.days.value())}"
         )
-        status = f"{number(total)} игроков   ·   {self.days.value()} дн."
-        if not equal:
-            status += f"   ·   Доли {shares}%"
-        self.status.setText(status)
-        self.status.setStyleSheet("color: #ffba71" if not equal and shares != 100 else "")
+        self.status.setStyleSheet("color: #ffba71" if self.problem else "")
+        self.run.setEnabled(not self.problem)
         self.changed.emit()
 
     def config(self):
+        if self.problem:
+            raise ValueError(self.problem)
+        for field, name in (
+            (self.name, "сценария"),
+            (self.item, "предмета"),
+            (self.upgrade, "улучшения"),
+        ):
+            if not field.text().strip():
+                raise ValueError(f"Введите название {name}.")
         try:
             seed = int(self.seed.text())
         except ValueError as error:
-            raise ValueError("Введите целое число в поле Seed.") from error
+            raise ValueError("Введите целое число в поле «Код повтора (Seed)».") from error
         item = self.item.text().strip()
         config = {
             "name": self.name.text().strip(),
@@ -275,25 +263,13 @@ class Editor(QWidget):
             },
             "goal": {"type": "own_item", "item": item, "by_day": self.deadline.value()},
         }
-        order = list(dict.fromkeys([*self.profile_order, *PROFILES]))
-        if self.mode.currentIndex() == 2:
-            config["profiles"] = [key for key in order if self.selected[key].isChecked()]
-            config["players_per_profile"] = self.per_group.value()
-        else:
-            profiles = [key for key in order if self.shares[key].value()]
-            config["profiles"] = profiles
-            audience = {
-                "players": self.total.value(),
-                "shares": {key: self.shares[key].value() for key in profiles},
-            }
-            if self.mode.currentIndex() == 0:
-                audience["traits"] = {
-                    key: {
-                        trait: [c.probability() for c in pair]
-                        for trait, pair in self.bounds[key].items()
-                    }
-                    for key in profiles
-                }
-            config["audience"] = audience
+        counts = {
+            key: self.counts[key].value() for key in self.profile_order if self.counts[key].value()
+        }
+        config["profiles"] = list(counts)
+        config["audience"] = {"counts": counts}
+        traits = {key: self.traits[key] for key in counts if key in self.traits}
+        if traits:
+            config["audience"]["traits"] = traits
         validate(config)
         return config

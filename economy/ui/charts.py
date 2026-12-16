@@ -6,7 +6,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
-from economy.reports.overview import NAMES, number
+from economy.audience import NAMES
+from economy.reports.overview import number
 from economy.ui.style import COLORS
 
 

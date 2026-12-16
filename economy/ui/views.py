@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from economy.reports.overview import CHARTS, NAMES, number
+from economy.audience import NAMES
+from economy.reports.overview import CHARTS, number
 from economy.ui.charts import LineChart
 from economy.ui.style import (
     COLORS,
@@ -69,8 +70,8 @@ class Overview(QWidget):
         top.setSpacing(12)
         self.kpis = []
         for title, detail in [
-            ("Купили в срок", "От всей аудитории"),
-            ("День покупки", "Среди купивших цель"),
+            ("Купили в срок", ""),
+            ("Средний день покупки", "Среди купивших"),
             ("Купили улучшение", "За весь период"),
             ("Остаток золота", "В среднем на игрока"),
         ]:
@@ -80,7 +81,10 @@ class Overview(QWidget):
             box.addWidget(label(title, "muted"))
             value = label("—", "metric")
             box.addWidget(value)
-            box.addWidget(label(detail, "muted"))
+            note = label(detail, "muted")
+            if not detail:
+                self.goal_note = note
+            box.addWidget(note)
             self.kpis.append(value)
             top.addWidget(frame, 1)
         self.kpis[0].setStyleSheet("color:#64e7c9")
@@ -144,6 +148,15 @@ class Overview(QWidget):
         self.pause()
         self.data = data
         self.days = data.snapshot.config["days"]
+        deadline = data.snapshot.config["goal"]["by_day"]
+        item = data.snapshot.config["item"]["name"]
+        goal = f"«{item}» к {deadline}-му дню"
+        self.goal_note.setToolTip(goal)
+        self.goal_note.setText(
+            goal
+            if self.goal_note.fontMetrics().horizontalAdvance(goal) < 125
+            else f"К {deadline}-му дню"
+        )
         row = data.snapshot.rows["all"]
         for text, key in zip(
             self.kpis,
@@ -266,11 +279,19 @@ class Players(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 16, 0, 0)
         layout.setSpacing(12)
-        layout.addWidget(label("Итоги по профилям", "heading"))
+        layout.addWidget(label("Результаты по группам", "heading"))
         self.summary = table(
-            ["Профиль", "Игроков", "В срок", "Купили цель", "Улучшение", "День покупки", "Остаток"]
+            [
+                "Группа",
+                "Игроков",
+                "В срок",
+                "Купили предмет",
+                "Улучшение",
+                "День покупки",
+                "Остаток",
+            ]
         )
-        self.summary.horizontalHeader().setMinimumSectionSize(104)
+        self.summary.horizontalHeader().setMinimumSectionSize(110)
         layout.addWidget(self.summary)
         self.distribution = label("", "muted")
         self.distribution.setWordWrap(True)
@@ -290,7 +311,7 @@ class Players(QWidget):
         self.details = label("", "muted")
         self.details.setWordWrap(True)
         layout.addWidget(self.details)
-        view = QTableView()
+        view = self.history_view = QTableView()
         self.history = History(view)
         view.setModel(self.history)
         format_table(view)
@@ -299,12 +320,12 @@ class Players(QWidget):
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(6, 172)
         layout.addWidget(view, 1)
-        layout.addWidget(
-            label(
-                "«Шанс» относится к покупке улучшения. Наведите курсор на строку, чтобы увидеть бросок.",
-                "muted",
-            )
+        self.chance_note = label(
+            "«Шанс» учитывает и расчёт, и выбор без расчёта. Наведите курсор на строку, чтобы увидеть бросок.",
+            "muted",
         )
+        self.chance_note.setWordWrap(True)
+        layout.addWidget(self.chance_note)
 
     def display(self, data):
         self.groups = data.groups
@@ -328,7 +349,10 @@ class Players(QWidget):
         self.summary.setFixedHeight(56 + 36 * len(self.groups))
         row = rows["all"]
         self.distribution.setText(
-            f"Итоговое золото по аудитории     P10   {number(row['p10'])}      Медиана   {number(row['p50'])}      P90   {number(row['p90'])}"
+            f"В конце симуляции у половины игроков осталось не меньше {number(row['p50'])} золота."
+        )
+        self.distribution.setToolTip(
+            f"Итоговое золото     P10   {number(row['p10'])}      Медиана   {number(row['p50'])}      P90   {number(row['p90'])}"
         )
         self.profile.clear()
         self.session.setValue(1)
@@ -347,15 +371,18 @@ class Players(QWidget):
             return
         player = self.groups[key][self.session.value() - 1]
         traits = player.get("traits")
-        description = "Эталонная стратегия"
+        self.history_view.setColumnHidden(5, traits is None)
+        self.history_view.setColumnHidden(6, traits is None and key != "adaptive_investor")
+        self.chance_note.setVisible(traits is not None)
+        description = "Строгие правила"
         if traits:
             description = (
                 f"Рациональность {number(traits['rationality'] * 100)}%    ·    "
-                f"Инвестиции {number(traits['investment'] * 100)}%"
+                f"Шанс купить улучшение без расчёта {number(traits['investment'] * 100)}%"
             )
-        self.details.setText(
-            f"{description}    ·    День покупки цели {number(player['goal_day'])}"
-        )
+        day = player["goal_day"]
+        outcome = f"Купил предмет в день {day}" if day else "Не купил предмет"
+        self.details.setText(f"{description}    ·    {outcome}")
         self.history.beginResetModel()
         self.history.steps = player["history"]
         self.history.endResetModel()

@@ -17,8 +17,8 @@ from PySide6.QtWidgets import (
 
 from economy.files import read_json, save_json
 from economy.reports.overview import html_report, simulate
+from economy.ui.comparison import Comparison
 from economy.ui.editor import Editor
-from economy.ui.experiments import Comparison, Experiment
 from economy.ui.style import MINT, STYLE, button, icon, label, page
 from economy.ui.views import Overview, Players
 
@@ -61,7 +61,7 @@ class Window(QMainWindow):
         logo = label("", "logo")
         logo.setPixmap(self.windowIcon().pixmap(25, 25))
         header.addWidget(logo)
-        header.addWidget(label("Симулятор экономики", "brand"))
+        header.addWidget(label(self.windowTitle(), "brand"))
         header.addStretch()
         self.state = label("", "muted")
         header.addWidget(self.state)
@@ -99,17 +99,14 @@ class Window(QMainWindow):
         self.overview = Overview()
         self.players = Players()
         self.comparison = Comparison()
-        self.experiment = Experiment()
         for title, tab in (
             ("Обзор", self.overview),
             ("Игроки", self.players),
-            ("Сравнение A/B", self.comparison),
-            ("Эксперимент", self.experiment),
+            ("Сравнение", self.comparison),
         ):
             self.tabs.addTab(tab, title)
         self.editor.run.clicked.connect(self.run_simulation)
         self.editor.changed.connect(self.mark_dirty)
-        self.experiment.run.clicked.connect(self.run_experiment)
         self.setStyleSheet(STYLE)
         self.run_simulation()
 
@@ -117,9 +114,8 @@ class Window(QMainWindow):
         if self.data and not self.worker:
             self.stale = True
             self.comparison.pin.setEnabled(False)
-            self.state.setText("Параметры изменены · запустите расчёт")
+            self.state.setText("Запустите симуляцию заново")
             self.state.setStyleSheet("color: #ffba71")
-            self.experiment.mark_dirty()
 
     def busy(self, active, message):
         self.state.setText(message)
@@ -154,7 +150,7 @@ class Window(QMainWindow):
         self.busy(False, self.state.text())
 
     def error(self, message):
-        QMessageBox.warning(self, "Симулятор экономики", str(message))
+        QMessageBox.warning(self, "Проверьте настройки", str(message))
 
     def run_simulation(self):
         try:
@@ -171,21 +167,7 @@ class Window(QMainWindow):
         self.overview.display(data)
         self.players.display(data)
         self.comparison.display(data.snapshot)
-        if self.tabs.currentWidget() is self.experiment:
-            self.tabs.setCurrentWidget(self.overview)
-        self.state.setText("Расчёт завершён")
-
-    def run_experiment(self):
-        try:
-            task = self.experiment.task(self.editor.config())
-        except ValueError as error:
-            self.error(error)
-            return
-        self.start("Перебор цен…", task, self.display_experiment)
-
-    def display_experiment(self, result):
-        self.experiment.display(result)
-        self.state.setText("Эксперимент завершён")
+        self.state.setText("")
 
     def open_config(self):
         path, _ = QFileDialog.getOpenFileName(self, "Открыть сценарий", "", "Сценарий (*.json)")
@@ -212,17 +194,9 @@ class Window(QMainWindow):
             self.error(error)
 
     def export_report(self):
-        experiment = self.tabs.currentWidget() is self.experiment
-        if experiment and not self.experiment.result:
-            self.error("Сначала проверьте цены.")
-            return
-        formats = (
-            "Данные эксперимента (*.json)"
-            if experiment
-            else "Отчёт HTML (*.html);;Истории игроков (*.json)"
-        )
+        formats = "Отчёт HTML (*.html);;Истории игроков (*.json)"
         path, selected = QFileDialog.getSaveFileName(
-            self, "Экспорт последнего расчёта", "prices.json" if experiment else "report", formats
+            self, "Экспорт последнего расчёта", "report", formats
         )
         if not path:
             return
@@ -238,8 +212,7 @@ class Window(QMainWindow):
             report = html_report(self.data.snapshot, self.comparison.baseline)
             task = partial(target.write_text, report, encoding="utf-8")
         else:
-            data = self.experiment.result if experiment else self.data.result
-            task = partial(save_json, target, data)
+            task = partial(save_json, target, self.data.result)
         self.start("Экспорт…", task, lambda _: self.state.setText("Файл сохранён"))
 
     def closeEvent(self, event):

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
     QComboBox,
+    QDoubleSpinBox,
     QFrame,
     QHeaderView,
     QLabel,
@@ -73,6 +74,24 @@ class Selector(QComboBox):
         painter.end()
 
 
+class Percent(QDoubleSpinBox):
+    def __init__(self):
+        super().__init__()
+        self.setRange(0, 100)
+        self.setDecimals(6)
+        self.setSuffix(" %")
+        self.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+
+    def textFromValue(self, value):
+        return (
+            self.locale().toString(value, "f", 6).rstrip("0").rstrip(self.locale().decimalPoint())
+        )
+
+    def probability(self):
+        return round(self.value() / 100, 8)
+
+
 def spin(low=0, high=1_000_000_000, suffix=""):
     widget = QSpinBox()
     widget.setRange(low, high)
@@ -133,7 +152,7 @@ def page():
 
 STYLE = """
 * {font-family: "Segoe UI"; font-size: 14px; color: #eaf0fa;}
-QMainWindow, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
+QMainWindow, QDialog#behavior, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
 QWidget#sidebar, QFrame#bar {background: #111a28;}
 QFrame#card {background: #141f2e; border: 1px solid #243347; border-radius: 12px;}
 QLabel {background: transparent; border: none;}
@@ -145,6 +164,9 @@ QLabel#section {font-size: 12px; font-weight: 700; letter-spacing: 1px; color: #
 QLabel#warning {color: #ffca87; font-size: 13px;}
 QLabel#badge {color: #85ecd8; background: #173b39; font-size: 13px; padding: 5px 10px; border-radius: 7px;}
 QLabel#logo {background: #174039; border-radius: 10px; padding: 6px;}
+QDialog#behavior QCheckBox {spacing: 9px; padding: 6px 0; font-weight: 600;}
+QDialog#behavior QCheckBox::indicator {width: 16px; height: 16px; border: 1px solid #7d97b5; border-radius: 4px;}
+QDialog#behavior QCheckBox::indicator:checked {background: #4ce1bd; border: 3px double #12312f; width: 12px; height: 12px;}
 QPushButton {background: #1b293b; border: 1px solid #2d3e53; border-radius: 7px; font-weight: 600;
  padding: 7px 12px; min-height: 18px;}
 QPushButton:hover {background: #253750; border-color: #45607c;}
@@ -156,7 +178,7 @@ QPushButton:disabled, QPushButton#primary:disabled {background: #1b2838; color: 
 QLineEdit, QAbstractSpinBox, QComboBox {background: #0e1623; border: 1px solid #304055; padding: 6px 8px;
  border-radius: 6px; selection-background-color: #247868; min-height: 18px;}
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus {border-color: #4ce1bd;}
-QLineEdit:disabled, QAbstractSpinBox:disabled {color: #75869d;}
+QLabel:disabled, QLineEdit:disabled, QAbstractSpinBox:disabled {color: #75869d;}
 QComboBox QAbstractItemView, QMenu, QToolTip {color: #edf3fa; background: #1c283b; padding: 6px;
  border: 1px solid #3a4b61; selection-background-color: #246557;}
 QComboBox {padding-right: 20px;}
