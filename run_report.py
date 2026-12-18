@@ -20,7 +20,11 @@ from simulator import build_result
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CONFIGS = [ROOT / "scenarios" / f"stochastic_{tag}.json" for tag in ("A", "B")]
 CONTROL_CONFIGS = (
-    ROOT / "config_A.json",
+    ROOT / "scenarios" / "control.json",
+    ROOT / "scenarios" / "blocked.json",
+    ROOT / "scenarios" / "scarce.json",
+    ROOT / "scenarios" / "surplus.json",
+    ROOT / "scenarios" / "leader.json",
     ROOT / "scenarios" / "expensive_item.json",
     ROOT / "scenarios" / "late_goal.json",
 )
@@ -125,7 +129,10 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
     report.extend(["", "## Диагностика прогона", ""])
     warnings = diagnose(result)
     if warnings:
-        report.extend(f"- {w['economy']} / `{w['profile']}`. {w['message']}" for w in warnings)
+        report.extend(
+            f"- {w['severity']} / {w['economy']} / `{w['profile']}`. {w['message']}"
+            for w in warnings
+        )
     else:
         report.append("Предупреждений нет.")
     report.extend(
@@ -143,6 +150,8 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
         name = run["config"]["name"]
         codes = sorted({w["code"] for w in controls["warnings"] if w["economy"] == name})
         report.append(table_row(name, ", ".join(codes) or "—"))
+    for w in controls["warnings"]:
+        report.extend(["", f"- {w['economy']} / {w['profile']} ({w['severity']}). {w['message']}"])
     if benchmark is not None:
         report.extend(
             [

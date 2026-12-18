@@ -1,6 +1,9 @@
+import json
 import unittest
+from pathlib import Path
 
-from diagnostics import diagnose
+from diagnostics import best_balance, diagnose
+from simulator import build_result
 
 
 class DiagnosticsTests(unittest.TestCase):
@@ -35,12 +38,61 @@ class DiagnosticsTests(unittest.TestCase):
                     "economy": "test",
                     "profile": "saver",
                     "code": "late_purchases",
-                    "message": "Некоторые игроки купили предмет позже установленного срока.",
+                    "severity": "warning",
+                    "message": "После срока купили 25% всех игроков.",
                 }
             ],
         )
         codes = [w["code"] for w in diagnose(self.row(75, 100), min_success_percent=80)]
         self.assertEqual(codes, ["low_success", "late_purchases"])
+
+    def load(self, name):
+        path = Path(__file__).parent / "scenarios" / (name + ".json")
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_six_cases(self):
+        cases = {
+            "expensive_item": "too_expensive",
+            "late_goal": "late_purchases",
+            "blocked": "unreachable_goal",
+            "scarce": "resource_deficit",
+            "surplus": "resource_surplus",
+            "leader": "dominant_strategy",
+        }
+        for file, code in cases.items():
+            with self.subTest(file=file):
+                signals = diagnose(build_result([self.load(file)]))
+                self.assertIn(code, [w["code"] for w in signals])
+                self.assertEqual(
+                    any(w["severity"] == "critical" for w in signals), file == "blocked"
+                )
+                if file == "scarce":
+                    self.assertIn("low_success", [w["code"] for w in signals])
+
+    def test_control(self):
+        result = build_result([self.load("control")])
+        self.assertEqual(diagnose(result), [])
+        self.assertEqual(diagnose(result, 0), [])
+
+    def test_upgrade(self):
+        c = self.load("blocked")
+        c["upgrade"]["price"] = 0
+        self.assertEqual(best_balance(c, 5), 0)
+        c.update(action_reward=0, reward_probability=1)
+        self.assertEqual(best_balance(c, 5), 100)
+        self.assertFalse(any(w["severity"] == "critical" for w in diagnose(build_result([c]))))
+
+    def test_tied_leaders(self):
+        c = self.load("leader")
+        c["profiles"].append("adaptive_investor")
+        self.assertNotIn("dominant_strategy", [w["code"] for w in diagnose(build_result([c]))])
+
+    def test_free_goal(self):
+        c = self.load("blocked")
+        c["item"]["price"] = 0
+        codes = [w["code"] for w in diagnose(build_result([c]))]
+        self.assertNotIn("resource_surplus", codes)
+        self.assertNotIn("unreachable_goal", codes)
 
 
 if __name__ == "__main__":
