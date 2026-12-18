@@ -41,8 +41,6 @@ def main():
             "matplotlib",
             "--add-data",
             f"{SCENARIOS / 'default.json'};scenarios",
-            "--add-data",
-            f"{SCENARIOS / 'audience.json'};scenarios",
             str(ROOT / "economy" / "__main__.py"),
         ],
         cwd=ROOT,

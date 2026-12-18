@@ -29,7 +29,7 @@ def plot_results(result: dict, output: Path) -> None:
     runs = result["runs"]
     profiles = list(dict.fromkeys(p["profile"] for run in runs for p in run["players"]))
     colors = {profile: f"C{index % 10}" for index, profile in enumerate(profiles)}
-    styles = dict(zip(profiles, ("-", "--", ":")))
+    styles = dict(zip(profiles, ("-", "--", ":", "-.")))
     fig, axes = plt.subplots(
         len(runs), 2, figsize=(13, 3.5 * len(runs)), squeeze=False, layout="constrained"
     )

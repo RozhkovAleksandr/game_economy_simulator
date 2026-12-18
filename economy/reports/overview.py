@@ -77,7 +77,10 @@ def inspect_result(result, rows, config):
                 f"{title} · Только {reached}% успели в срок. Попробуйте снизить цену предмета."
             )
     for key, row in rows.items():
-        if key in ("investor", "adaptive_investor") and row["upgrade_bought_percent"] == 0:
+        if (
+            key in ("investor", "adaptive_investor", "regular")
+            and row["upgrade_bought_percent"] == 0
+        ):
             issues.append(f"{NAMES[key]} · Никто не купил улучшение. Попробуйте снизить его цену.")
     rates = [r["goal_reached_percent"] for p, r in rows.items() if p != "all"]
     gap = max(rates) - min(rates)

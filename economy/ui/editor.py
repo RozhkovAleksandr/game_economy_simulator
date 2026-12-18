@@ -12,11 +12,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from economy.audience import NAMES, PROFILES, profile_counts
+from economy.audience import NAMES, PROFILES, profile_counts, regular_mistakes
 from economy.files import SCENARIOS, read_json
 from economy.reports.overview import number
 from economy.simulator import MAX_PLAYER_DAYS, validate
-from economy.ui.behavior import RULES, BehaviorDialog
+from economy.ui.behavior import RULES, MistakesControl
 from economy.ui.style import COLORS, Percent, button, label, spin
 
 
@@ -67,7 +67,7 @@ class Editor(QWidget):
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().setDrawBase(False)
         layout.addWidget(self.tabs)
-        self.traits = {}
+        self.legacy_traits = {}
         self.economy_tab()
         self.audience_tab()
 
@@ -129,7 +129,7 @@ class Editor(QWidget):
         self.descriptions = {}
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(9)
+        grid.setVerticalSpacing(6)
         grid.setColumnStretch(0, 1)
         for col, caption in enumerate(("Группа", "Игроков", "Доля")):
             align = Qt.AlignmentFlag.AlignLeft if col == 0 else Qt.AlignmentFlag.AlignRight
@@ -150,35 +150,32 @@ class Editor(QWidget):
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
             grid.addWidget(self.shares[key], row, 2)
-            self.descriptions[key] = label("", "muted")
-            self.descriptions[key].setWordWrap(True)
-            grid.addWidget(self.descriptions[key], row + 1, 0, 1, 3)
-            grid.setRowMinimumHeight(row + 2, 4)
+            if key == "regular":
+                self.mistakes = MistakesControl()
+                self.mistakes.slider.valueChanged.connect(self.refresh)
+                grid.addWidget(self.mistakes, row + 1, 0, 1, 3)
+            else:
+                self.descriptions[key] = label("", "muted")
+                self.descriptions[key].setWordWrap(True)
+                grid.addWidget(self.descriptions[key], row + 1, 0, 1, 3)
+            grid.setRowMinimumHeight(row + 2, 3)
         form.addLayout(grid)
         self.total = label("", "heading")
         form.addWidget(self.total)
-        form.addSpacing(8)
-        self.customize = button("Настроить поведение")
-        self.customize.clicked.connect(self.customize_behavior)
-        form.addWidget(self.customize)
-        reset = button("Сбросить аудиторию", "reset")
-        reset.clicked.connect(lambda: self.load_audience(default_config()))
-        form.addWidget(reset)
+        self.reset = button("Сбросить аудиторию", "reset")
+        self.reset.clicked.connect(lambda: self.load_audience(default_config()))
+        form.addWidget(self.reset)
         form.addStretch()
-
-    def customize_behavior(self):
-        dialog = BehaviorDialog(self.traits, self)
-        if dialog.exec():
-            settings = dialog.settings()
-            if settings != self.traits:
-                self.traits = settings
-                self.refresh()
-        dialog.deleteLater()
 
     def load_audience(self, config):
         counts = profile_counts(config)
-        self.traits = config.get("audience", {}).get("traits", {})
+        self.legacy_traits = config.get("audience", {}).get("traits", {})
+        self.mistakes.set_value(regular_mistakes(config))
         self.profile_order = list(dict.fromkeys([*config["profiles"], *PROFILES]))
+        for key, note in self.descriptions.items():
+            note.setText(
+                "Поведение задано в файле сценария." if key in self.legacy_traits else RULES[key]
+            )
         for key, control in self.counts.items():
             control.setValue(counts.get(key, 0))
         self.refresh()
@@ -212,12 +209,7 @@ class Editor(QWidget):
             count = self.counts[key].value()
             share = 100 * count / total if total else 0
             self.shares[key].setText(f"{number(share)}%" if total else "—")
-            description = RULES[key]
-            if key in self.traits:
-                lo, hi = self.traits[key]["rationality"]
-                chance = number(lo * 100) if lo == hi else f"{number(lo * 100)}–{number(hi * 100)}"
-                description = f"Рассчитывает выгоду в {chance}% случаев."
-            self.descriptions[key].setText(description)
+        self.mistakes.setVisible(self.counts["regular"].value() > 0)
         self.problem = ""
         if not total:
             self.problem = "В «Аудитории» добавьте хотя бы одного игрока."
@@ -268,7 +260,9 @@ class Editor(QWidget):
         }
         config["profiles"] = list(counts)
         config["audience"] = {"counts": counts}
-        traits = {key: self.traits[key] for key in counts if key in self.traits}
+        if "regular" in counts:
+            config["audience"]["regular_mistakes"] = self.mistakes.value()
+        traits = {key: self.legacy_traits[key] for key in counts if key in self.legacy_traits}
         if traits:
             config["audience"]["traits"] = traits
         validate(config)

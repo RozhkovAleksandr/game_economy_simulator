@@ -75,8 +75,8 @@ def plot_sweep(result: dict, output: Path) -> None:
                     [row["price"] for row in rows],
                     [row[metric] for row in rows],
                     label=NAMES.get(profile, profile),
-                    linestyle=("-", "--", ":")[index],
-                    marker=("o", "s", "^")[index],
+                    linestyle=("-", "--", ":", "-.")[index],
+                    marker=("o", "s", "^", "D")[index],
                     markersize=3,
                 )
             ax.set_title(title)

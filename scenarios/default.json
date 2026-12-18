@@ -8,8 +8,9 @@
   "item": {"name": "Меч", "price": 50},
   "upgrade": {"name": "Кирка", "price": 20, "reward_after": 25},
   "goal": {"type": "own_item", "item": "Меч", "by_day": 5},
-  "profiles": ["saver", "investor", "adaptive_investor"],
+  "profiles": ["saver", "investor", "adaptive_investor", "regular"],
   "audience": {
-    "counts": {"saver": 1000, "investor": 1000, "adaptive_investor": 1000}
+    "counts": {"saver": 750, "investor": 750, "adaptive_investor": 750, "regular": 750},
+    "regular_mistakes": "sometimes"
   }
 }

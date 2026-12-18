@@ -18,7 +18,12 @@ from PySide6.QtWidgets import (
 )
 
 MINT = "#4ce1bd"
-COLORS = {"saver": "#4ce1bd", "investor": "#ac98ff", "adaptive_investor": "#ffba71"}
+COLORS = {
+    "saver": "#4ce1bd",
+    "investor": "#ac98ff",
+    "adaptive_investor": "#ffba71",
+    "regular": "#6cbaff",
+}
 ICONS = {
     "open": "M3 18V5h7l2 3h9v3 M3 19l3-8h16l-3 8z",
     "save": "M4 3h13l4 4v14H4z M8 3v6h8V3 M8 21v-8h9v8",
@@ -152,7 +157,7 @@ def page():
 
 STYLE = """
 * {font-family: "Segoe UI"; font-size: 14px; color: #eaf0fa;}
-QMainWindow, QDialog#behavior, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
+QMainWindow, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
 QWidget#sidebar, QFrame#bar {background: #111a28;}
 QFrame#card {background: #141f2e; border: 1px solid #243347; border-radius: 12px;}
 QLabel {background: transparent; border: none;}
@@ -164,9 +169,6 @@ QLabel#section {font-size: 12px; font-weight: 700; letter-spacing: 1px; color: #
 QLabel#warning {color: #ffca87; font-size: 13px;}
 QLabel#badge {color: #85ecd8; background: #173b39; font-size: 13px; padding: 5px 10px; border-radius: 7px;}
 QLabel#logo {background: #174039; border-radius: 10px; padding: 6px;}
-QDialog#behavior QCheckBox {spacing: 9px; padding: 6px 0; font-weight: 600;}
-QDialog#behavior QCheckBox::indicator {width: 16px; height: 16px; border: 1px solid #7d97b5; border-radius: 4px;}
-QDialog#behavior QCheckBox::indicator:checked {background: #4ce1bd; border: 3px double #12312f; width: 12px; height: 12px;}
 QPushButton {background: #1b293b; border: 1px solid #2d3e53; border-radius: 7px; font-weight: 600;
  padding: 7px 12px; min-height: 18px;}
 QPushButton:hover {background: #253750; border-color: #45607c;}

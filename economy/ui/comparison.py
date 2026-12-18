@@ -2,18 +2,29 @@
 
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from economy.audience import NAMES, profile_counts
+from economy.audience import NAMES, profile_counts, regular_mistakes
 from economy.reports.overview import METRICS, comparison, number
+from economy.ui.behavior import LEVELS
 from economy.ui.style import Selector, button, card, fill_table, label, table
 
 
 def scenario_text(snapshot):
     c = snapshot.config
+    mistakes = ""
+    if "regular" in snapshot.rows:
+        level = regular_mistakes(c)
+        if level == "random":
+            mistakes = "\nОбычный игрок выбирает наугад"
+        elif level == "never":
+            mistakes = "\nОбычный игрок всегда следует расчёту"
+        else:
+            mistakes = f"\nОбычный игрок {LEVELS[level][0].lower()} ошибается"
     return (
         f"{c['name']}  ·  {number(snapshot.rows['all']['players'])} игроков  ·  {c['days']} дн.\n"
         f"Цель — «{c['item']['name']}» за {c['item']['price']} золота к {c['goal']['by_day']}-му дню\n"
         f"Улучшение — «{c['upgrade']['name']}» за {c['upgrade']['price']} золота\n"
         f"Награда за день — {c['action_reward']}, после улучшения — {c['upgrade']['reward_after']}"
+        f"{mistakes}"
     )
 
 
@@ -105,6 +116,10 @@ class Comparison(QWidget):
             self.notes.setText("Изменилось число игроков в группах. Это тоже влияет на результат.")
         elif base.config.get("seed") != current.config.get("seed"):
             self.notes.setText("Код повтора изменился. В двух запусках разные случайные события.")
+        elif "regular" in current.rows and regular_mistakes(base.config) != regular_mistakes(
+            current.config
+        ):
+            self.notes.setText("Изменилась частота ошибок обычного игрока.")
         elif base.config.get("audience", {}).get("traits") != current.config.get(
             "audience", {}
         ).get("traits"):

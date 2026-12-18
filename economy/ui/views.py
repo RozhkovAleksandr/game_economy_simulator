@@ -1,6 +1,7 @@
 """Обзор прогона и разбор истории отдельного игрока."""
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QTimer
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from economy.audience import NAMES
+from economy.audience import NAMES, regular_mistakes
 from economy.reports.overview import CHARTS, number
 from economy.ui.charts import LineChart
 from economy.ui.style import (
@@ -29,11 +30,11 @@ from economy.ui.style import (
 )
 
 REASONS = {
-    "goal_affordable": "На цель уже хватает",
-    "no_payouts": "Наград не будет",
-    "no_speedup": "Нет ускорения",
-    "deadline": "Мало времени",
-    "faster": "Меньше выплат",
+    "goal_affordable": "Золота уже хватает на предмет.",
+    "no_payouts": "Наград больше не будет.",
+    "no_speedup": "Улучшение не ускорит покупку предмета.",
+    "deadline": "После покупки улучшения не хватит времени накопить на предмет к сроку.",
+    "faster": "С улучшением игрок быстрее накопит на предмет.",
 }
 
 
@@ -42,7 +43,7 @@ class Legend(QWidget):
         super().__init__()
         self.row = QHBoxLayout(self)
         self.row.setContentsMargins(0, 0, 0, 0)
-        self.row.setSpacing(18)
+        self.row.setSpacing(14)
         self.items = {}
         for key, name in NAMES.items():
             text = label()
@@ -235,7 +236,7 @@ class Overview(QWidget):
 
 
 class History(QAbstractTableModel):
-    headers = ["День", "Доход", "Траты", "Остаток", "Покупка", "Шанс", "Расчёт стратегии"]
+    headers = ["День", "Доход", "Траты", "Остаток", "Покупка", "Выбор", "Что выгоднее"]
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -254,13 +255,30 @@ class History(QAbstractTableModel):
     def data(self, index, role):
         if role == Qt.ItemDataRole.TextAlignmentRole:
             return Qt.AlignmentFlag.AlignCenter
-        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+        if role not in (
+            Qt.ItemDataRole.DisplayRole,
+            Qt.ItemDataRole.ToolTipRole,
+            Qt.ItemDataRole.ForegroundRole,
+        ):
             return
         step = self.steps[index.row()]
         decision = step.get("upgrade_decision", {})
-        chance = decision.get("buy_probability")
-        if role == Qt.ItemDataRole.ToolTipRole and chance is not None:
-            return f"Бросок {number(100 * decision['draw'], 3)}% при шансе покупки улучшения {number(100 * chance, 3)}%"
+        recommended = decision.get("recommended_buy")
+        mistake = recommended is not None and decision["buy"] != recommended
+        if role == Qt.ItemDataRole.ForegroundRole:
+            if index.column() == 5 and mistake:
+                return QColor("#ffba71")
+            return
+        advice = choice = "—"
+        if decision:
+            if decision["reason"] == "goal_affordable":
+                advice = "Купить предмет"
+            else:
+                advice = "Купить улучшение" if decision["reason"] == "faster" else "Копить дальше"
+            if recommended is not None:
+                choice = "Ошибся" if mistake else "По расчёту"
+            if role == Qt.ItemDataRole.ToolTipRole and index.column() in (5, 6):
+                return REASONS[decision["reason"]]
         purchases = [a["name"] for a in step["actions"] if a["type"] == "purchase"]
         return [
             step["day"],
@@ -268,8 +286,8 @@ class History(QAbstractTableModel):
             number(step["spent"]),
             number(step["balance"]),
             ", ".join(purchases) or "—",
-            "—" if chance is None else number(100 * chance) + "%",
-            REASONS.get(decision.get("reason"), "—"),
+            choice,
+            advice,
         ][index.column()]
 
 
@@ -291,7 +309,7 @@ class Players(QWidget):
                 "Остаток",
             ]
         )
-        self.summary.horizontalHeader().setMinimumSectionSize(110)
+        self.summary.horizontalHeader().setMinimumSectionSize(114)
         layout.addWidget(self.summary)
         self.distribution = label("", "muted")
         self.distribution.setWordWrap(True)
@@ -320,15 +338,10 @@ class Players(QWidget):
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Fixed)
         header.resizeSection(6, 172)
         layout.addWidget(view, 1)
-        self.chance_note = label(
-            "«Шанс» учитывает и расчёт, и выбор без расчёта. Наведите курсор на строку, чтобы увидеть бросок.",
-            "muted",
-        )
-        self.chance_note.setWordWrap(True)
-        layout.addWidget(self.chance_note)
 
     def display(self, data):
         self.groups = data.groups
+        self.mistakes = regular_mistakes(data.snapshot.config)
         rows = data.snapshot.rows
         fill_table(
             self.summary,
@@ -370,16 +383,27 @@ class Players(QWidget):
         if not key:
             return
         player = self.groups[key][self.session.value() - 1]
-        traits = player.get("traits")
-        self.history_view.setColumnHidden(5, traits is None)
-        self.history_view.setColumnHidden(6, traits is None and key != "adaptive_investor")
-        self.chance_note.setVisible(traits is not None)
+        has_choices = "traits" in player or (key == "regular" and self.mistakes != "never")
+        self.history_view.setColumnHidden(5, not has_choices)
+        self.history_view.setColumnHidden(
+            6, not has_choices and key not in ("adaptive_investor", "regular")
+        )
         description = "Строгие правила"
-        if traits:
+        if "traits" in player:
+            description = "Поведение из файла сценария"
+        elif has_choices:
+            decisions = mistakes = 0
+            for step in player["history"]:
+                if decision := step.get("upgrade_decision"):
+                    decisions += 1
+                    mistakes += decision["buy"] != decision["recommended_buy"]
             description = (
-                f"Рациональность {number(traits['rationality'] * 100)}%    ·    "
-                f"Шанс купить улучшение без расчёта {number(traits['investment'] * 100)}%"
+                f"Ошибок при выборе улучшения — {mistakes} из {decisions}"
+                if decisions
+                else "Выбирать между улучшением и накоплением не пришлось"
             )
+        elif key == "regular":
+            description = "Всегда следует расчёту"
         day = player["goal_day"]
         outcome = f"Купил предмет в день {day}" if day else "Не купил предмет"
         self.details.setText(f"{description}    ·    {outcome}")

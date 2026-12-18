@@ -4,14 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QLocale, QTimer
+from PySide6.QtCore import QEvent, QLocale, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog
 
-from economy.audience import PROFILES, profile_counts
+from economy.audience import MISTAKE_RATES, PROFILES, profile_counts
 from economy.files import SCENARIOS, read_json
 from economy.reports.overview import comparison, html_report, simulate
 from economy.simulator import run_batch
-from economy.ui.behavior import BehaviorDialog
 from economy.ui.editor import Editor, default_config
 from economy.ui.window import Window
 
@@ -19,7 +18,7 @@ from economy.ui.window import Window
 class AnalysisTests(unittest.TestCase):
     def test_overall_metrics_are_weighted_by_player(self):
         config = default_config()
-        config["audience"]["counts"] = dict(zip(PROFILES, [4, 3, 3]))
+        config["audience"]["counts"] = dict(zip(PROFILES, [4, 3, 3, 0]))
         config.update(reward_probability=1)
         config["goal"]["by_day"] = 4
         data = simulate(config)
@@ -31,7 +30,7 @@ class AnalysisTests(unittest.TestCase):
 
     def test_no_purchases_and_same_name_comparison(self):
         config = default_config()
-        config["audience"]["counts"] = dict(zip(PROFILES, [4, 3, 3]))
+        config["audience"]["counts"] = dict(zip(PROFILES, [4, 3, 3, 1]))
         config["name"] = "<test>"
         a = simulate(config).snapshot
         b = simulate(dict(config, action_reward=0)).snapshot
@@ -39,6 +38,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertNotIn("<test>", report)
         self.assertIn("&lt;test&gt;", report)
         self.assertIn("Умный игрок", report)
+        self.assertIn("Обычный игрок", report)
         self.assertNotIn("Эксперимент", report)
         rows = comparison(a, b, "all")
         self.assertEqual(len(rows), 7)
@@ -53,6 +53,12 @@ class DesktopTests(unittest.TestCase):
         QLocale.setDefault(QLocale(QLocale.Language.Russian))
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setStyle("Fusion")
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def close_window(self, window):
+        window.close()
+        window.deleteLater()
+        self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     def test_editor_round_trip(self):
         editor = Editor()
@@ -64,10 +70,10 @@ class DesktopTests(unittest.TestCase):
 
     def test_first_run_and_counts(self):
         editor = Editor()
-        self.assertEqual(profile_counts(editor.config()), dict.fromkeys(PROFILES, 1000))
+        self.assertEqual(profile_counts(editor.config()), dict.fromkeys(PROFILES, 750))
         self.assertNotIn("traits", editor.config()["audience"])
-        self.assertTrue(all(label.text() == "33,3%" for label in editor.shares.values()))
-        for key, count in zip(PROFILES, (1, 5, 7)):
+        self.assertTrue(all(label.text() == "25%" for label in editor.shares.values()))
+        for key, count in zip(PROFILES, (1, 5, 7, 0)):
             editor.counts[key].setValue(count)
         self.assertIn("13", editor.total.text())
         self.assertEqual(editor.shares["saver"].text(), "7,7%")
@@ -85,41 +91,38 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(editor.run.isEnabled())
         self.assertEqual(editor.shares["investor"].text(), "100%")
 
-    def test_behavior_changes_only_selected_group(self):
+    def test_single_slider_for_regular_players(self):
         editor = Editor()
-        self.addCleanup(editor.close)
+        self.addCleanup(self.close_window, editor)
         editor.show()
         editor.tabs.setCurrentIndex(1)
-        key = "adaptive_investor"
-
-        def change_one_group():
-            dialog = self.app.activeModalWidget()
-            dialog.tabs.setCurrentIndex(2)
-            dialog.custom[key].click()
-            for name, value in (("rationality", 80), ("investment", 60)):
-                for control in dialog.bounds[key][name]:
-                    control.setValue(value)
-            dialog.apply.click()
-
-        QTimer.singleShot(0, change_one_group)
-        editor.customize.click()
-        config = editor.config()
-        expected = {key: {"rationality": [0.8, 0.8], "investment": [0.6, 0.6]}}
-        self.assertEqual(config["audience"]["traits"], expected)
-        editor.load(config)
-        self.assertEqual(editor.config(), config)
-        dialog = BehaviorDialog(editor.traits, editor)
-        self.assertTrue(dialog.custom[key].isChecked())
-        dialog.bounds[key]["rationality"][0].setValue(90)
-        self.assertFalse(dialog.apply.isEnabled())
-        self.assertIn("Рациональность", dialog.error.text())
-        dialog.custom[key].click()
-        self.assertTrue(dialog.apply.isEnabled())
-        self.assertEqual(dialog.settings(), {})
-        dialog.reject()
-        self.assertEqual(editor.config(), config)
-        editor.load_audience(default_config())
-        self.assertNotIn("traits", editor.config()["audience"])
+        control = editor.mistakes
+        self.assertTrue(control.isVisible())
+        self.assertEqual(control.value(), "sometimes")
+        self.assertIn("1 раз из 4", control.hint.text())
+        self.assertEqual(control.slider.maximum(), 4)
+        for index, level in enumerate(MISTAKE_RATES):
+            control.slider.setValue(index)
+            config = editor.config()
+            self.assertNotIn("traits", config["audience"])
+            self.assertEqual(config["audience"]["regular_mistakes"], level)
+            editor.reset.click()
+            self.assertEqual(editor.config(), default_config())
+            editor.load(config)
+            self.assertEqual(control.value(), level)
+        self.assertEqual(control.level.text(), "Наугад")
+        editor.counts["regular"].setValue(0)
+        self.assertFalse(control.isVisible())
+        self.assertNotIn("regular_mistakes", editor.config()["audience"])
+        self.assertNotIn("regular", editor.config()["profiles"])
+        editor.counts["regular"].setValue(5)
+        self.assertEqual(control.value(), "random")
+        self.assertTrue(control.isVisible())
+        editor.load(read_json(SCENARIOS / "audience.json"))
+        self.assertFalse(control.isVisible())
+        self.assertIn("файле", editor.descriptions["saver"].text())
+        editor.reset.click()
+        self.assertEqual(editor.config(), default_config())
 
     def test_3000_players_for_100_days(self):
         editor = Editor()
@@ -129,7 +132,7 @@ class DesktopTests(unittest.TestCase):
         editor.days.setValue(400)
         self.assertFalse(editor.run.isEnabled())
         self.assertIn("2 500", editor.status.text())
-        editor.counts["saver"].setValue(500)
+        editor.counts["saver"].setValue(250)
         self.assertTrue(editor.run.isEnabled())
 
     def wait_for_result(self, window):
@@ -140,9 +143,47 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNotNone(window.data)
         self.assertFalse(window.grab().isNull())
 
+    def test_regular_player_history_and_comparison(self):
+        w = Window()
+        self.addCleanup(self.close_window, w)
+        w.show()
+        self.wait_for_result(w)
+        self.assertIn("Обычный игрок", w.overview.legend.items["regular"].text())
+        self.assertEqual(w.players.summary.rowCount(), 4)
+        self.assertEqual(w.players.profile.itemText(3), "Обычный игрок")
+        w.players.profile.setCurrentIndex(3)
+        self.assertFalse(w.players.history_view.isColumnHidden(5))
+        self.assertFalse(w.players.history_view.isColumnHidden(6))
+        session, day = next(
+            (p["session"], step["day"])
+            for p in w.data.groups["regular"]
+            for step in p["history"]
+            if (decision := step.get("upgrade_decision"))
+            and decision["buy"] != decision["recommended_buy"]
+        )
+        w.players.session.setValue(session)
+        index = w.players.history.index(day - 1, 5)
+        self.assertIsNotNone(index.data(Qt.ItemDataRole.ForegroundRole))
+        self.assertEqual(index.data(), "Ошибся")
+        self.assertTrue(index.data(Qt.ItemDataRole.ToolTipRole))
+        self.assertIn("Ошибок", w.players.details.text())
+
+        w.comparison.pin.click()
+        w.editor.mistakes.slider.setValue(0)
+        self.assertFalse(w.comparison.pin.isEnabled())
+        w.editor.run.click()
+        self.wait_for_result(w)
+        self.assertIn("частота ошибок", w.comparison.notes.text())
+        self.assertEqual(w.comparison.selector.itemText(4), "Обычный игрок")
+        w.comparison.selector.setCurrentIndex(4)
+        self.assertEqual(w.comparison.table.rowCount(), 7)
+        self.assertEqual(w.data.snapshot.rows["regular"], w.data.snapshot.rows["adaptive_investor"])
+        w.players.profile.setCurrentIndex(3)
+        self.assertTrue(w.players.history_view.isColumnHidden(5))
+
     def test_interactive_workflow(self):
         w = Window()
-        self.addCleanup(w.close)
+        self.addCleanup(self.close_window, w)
         w.show()
         self.wait_for_result(w)
         self.assertEqual(
@@ -186,7 +227,7 @@ class DesktopTests(unittest.TestCase):
             with patch.object(QFileDialog, "getOpenFileName", return_value=(str(path), "*.json")):
                 w.open_config()
             self.wait_for_result(w)
-            self.assertEqual(w.data.snapshot.rows["all"]["players"], 15)
+            self.assertEqual(w.data.snapshot.rows["all"]["players"], 20)
             for suffix in ["html", "json"]:
                 target = Path(folder) / f"output.{suffix}"
                 with patch.object(

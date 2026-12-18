@@ -146,3 +146,72 @@ class AudienceTests(unittest.TestCase):
         ]
         with self.assertRaisesRegex(ValueError, "traits"):
             validate(self.config)
+
+
+class RegularPlayerTests(unittest.TestCase):
+    def setUp(self):
+        self.config = read_json(SCENARIOS / "default.json")
+        self.audience = self.config["audience"]
+        self.audience["counts"] = dict.fromkeys(self.config["profiles"], 12)
+
+    def test_mistake_chance_in_both_directions(self):
+        self.config["reward_probability"] = 1
+        for level, rate in (
+            ("rarely", 0.1),
+            ("sometimes", 0.25),
+            ("often", 1 / 3),
+            ("random", 0.5),
+        ):
+            self.audience["regular_mistakes"] = level
+            for reward, recommended in ((25, True), (10, False)):
+                with self.subTest(level=level, reward=reward):
+                    self.config["upgrade"]["reward_after"] = reward
+                    player = run_one(self.config, "regular")
+                    first, second = player["history"][:2]
+                    self.assertNotIn("upgrade_decision", first)
+                    decision = second["upgrade_decision"]
+                    self.assertEqual(decision["recommended_buy"], recommended)
+                    chance = 1 - rate if recommended else rate
+                    self.assertAlmostEqual(decision["buy_probability"], chance)
+                    self.assertEqual(second["bought_upgrade"], decision["draw"] < chance)
+
+    def test_never_matches_smart_player_and_other_profiles_are_unchanged(self):
+        original = run_batch(self.config)
+        self.assertEqual(original, run_batch(self.config))
+        self.audience["regular_mistakes"] = "never"
+        strict = run_batch(self.config)
+        self.assertEqual(
+            [p for p in original if p["profile"] != "regular"],
+            [p for p in strict if p["profile"] != "regular"],
+        )
+        smart = [p["history"] for p in strict if p["profile"] == "adaptive_investor"]
+        self.assertEqual([p["history"] for p in strict if p["profile"] == "regular"], smart)
+
+    def test_affordable_goal_takes_priority_even_when_random(self):
+        self.config["start_gold"] = 100
+        self.audience["regular_mistakes"] = "random"
+        player = run_one(self.config, "regular")
+        self.assertEqual(player["goal_day"], 1)
+        self.assertEqual(player["total_spent"], self.config["item"]["price"])
+        self.assertFalse(any("upgrade_decision" in step for step in player["history"]))
+
+    def test_mistake_settings_and_seed(self):
+        for value in ("", "sometimes!", 0, None, []):
+            self.audience["regular_mistakes"] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "regular_mistakes"):
+                validate(self.config)
+        del self.audience["regular_mistakes"]
+        self.audience["traits"] = {"regular": {"rationality": [1, 1], "investment": [0, 0]}}
+        with self.assertRaisesRegex(ValueError, "regular_mistakes"):
+            validate(self.config)
+        del self.audience["traits"]
+        self.config["reward_probability"] = 1
+        self.assertEqual(
+            run_one(self.config, "regular")["history"][1]["upgrade_decision"]["buy_probability"],
+            0.75,
+        )
+        del self.config["seed"]
+        with self.assertRaisesRegex(ValueError, "seed"):
+            validate(self.config)
+        self.audience["regular_mistakes"] = "never"
+        self.assertEqual(len(run_batch(self.config)), 48)

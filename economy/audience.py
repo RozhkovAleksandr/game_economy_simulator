@@ -2,26 +2,36 @@
 
 from random import Random
 
-NAMES = {"saver": "Накопитель", "investor": "Инвестор", "adaptive_investor": "Умный игрок"}
+NAMES = {
+    "saver": "Накопитель",
+    "investor": "Инвестор",
+    "adaptive_investor": "Умный игрок",
+    "regular": "Обычный игрок",
+}
 PROFILES = tuple(NAMES)
 TRAITS = ("rationality", "investment")
+MISTAKE_RATES = {"never": 0, "rarely": 0.1, "sometimes": 0.25, "often": 1 / 3, "random": 0.5}
+DEFAULT_MISTAKES = "sometimes"
+
+
+def regular_mistakes(config: dict) -> str:
+    return config.get("audience", {}).get("regular_mistakes", DEFAULT_MISTAKES)
 
 
 def profile_counts(config: dict) -> dict[str, int]:
     """Прочитать количество игроков, в том числе из старых сценариев с процентами."""
     profiles = config["profiles"]
+    audience = config.get("audience", {})
+    if not isinstance(audience, dict):
+        raise ValueError("audience: требуется объект.")
     if "audience" not in config:
         count = config.get("players_per_profile")
         if type(count) is not int or count <= 0:
             raise ValueError("players_per_profile: требуется целое число больше нуля.")
-        return dict.fromkeys(profiles, count)
-
-    if "players_per_profile" in config:
+        counts = dict.fromkeys(profiles, count)
+    elif "players_per_profile" in config:
         raise ValueError("Укажите либо audience, либо players_per_profile.")
-    audience = config["audience"]
-    if not isinstance(audience, dict):
-        raise ValueError("audience: требуется объект.")
-    if "counts" in audience:
+    elif "counts" in audience:
         if "players" in audience or "shares" in audience:
             raise ValueError("audience.counts нельзя совмещать с players и shares.")
         counts = audience["counts"]
@@ -39,6 +49,16 @@ def profile_counts(config: dict) -> dict[str, int]:
 
     if "traits" in audience:
         validate_traits(audience["traits"], profiles, config.get("seed"))
+    if "regular_mistakes" in audience or counts.get("regular"):
+        level = regular_mistakes(config)
+        if "regular" not in profiles:
+            raise ValueError("Для regular_mistakes добавьте профиль «Обычный игрок».")
+        if not isinstance(level, str) or level not in MISTAKE_RATES:
+            raise ValueError(
+                f"regular_mistakes: выберите один из вариантов {', '.join(MISTAKE_RATES)}."
+            )
+        if counts["regular"] and MISTAKE_RATES[level] and "seed" not in config:
+            raise ValueError("seed: укажите начальное значение для решений обычного игрока.")
     return {p: counts[p] for p in profiles if counts[p]}
 
 
@@ -69,6 +89,8 @@ def validate_traits(traits, profiles, seed):
         raise ValueError("seed: укажите начальное значение для решений игроков.")
     if not isinstance(traits, dict) or not traits or not traits.keys() <= set(profiles):
         raise ValueError("audience.traits: укажите характеристики выбранных профилей.")
+    if "regular" in traits:
+        raise ValueError("Для обычного игрока задайте regular_mistakes вместо traits.")
     for profile, ranges in traits.items():
         if not isinstance(ranges, dict) or ranges.keys() != set(TRAITS):
             raise ValueError(f"audience.traits.{profile}: нужны rationality и investment.")
@@ -92,9 +114,14 @@ def apply_preferences(decision: dict, traits: dict, draw: float) -> dict:
     recommended = decision["buy"]
     r = traits["rationality"]
     probability = r * recommended + (1 - r) * traits["investment"]
+    return choose_upgrade(decision, probability, draw)
+
+
+def choose_upgrade(decision: dict, probability: float, draw: float) -> dict:
+    """Сохранить рекомендацию отдельно от фактического решения игрока."""
     return {
         **decision,
-        "recommended_buy": recommended,
+        "recommended_buy": decision["buy"],
         "buy_probability": probability,
         "draw": draw,
         "buy": draw < probability,

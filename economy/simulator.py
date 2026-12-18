@@ -7,7 +7,15 @@ import sys
 from pathlib import Path
 from random import Random
 
-from economy.audience import PROFILES, apply_preferences, profile_counts, sample_traits
+from economy.audience import (
+    MISTAKE_RATES,
+    PROFILES,
+    apply_preferences,
+    choose_upgrade,
+    profile_counts,
+    regular_mistakes,
+    sample_traits,
+)
 from economy.files import OUTPUT, SCENARIOS, read_json, save_json
 from economy.metrics import summarize
 
@@ -125,6 +133,9 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     traits = None
     if ranges is not None:
         traits = sample_traits(ranges, config["seed"], profile, session)
+    mistake_rate = MISTAKE_RATES[regular_mistakes(config)] if profile == "regular" else 0
+    choices = None
+    if traits is not None or mistake_rate:
         choices = Random(f"choices:{config['seed']}:{profile}:{session}")
     strict_investor = profile == "investor" and traits is None
     balance = config["start_gold"]
@@ -134,7 +145,7 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
     history = []
     for day in range(1, config["days"] + 1):
         # Сохраняем один и тот же бросок для дня в A/B, даже если покупка ещё недоступна.
-        if traits is not None:
+        if choices is not None:
             draw = choices.random()
         balance_before = balance
         earned = 0
@@ -148,13 +159,16 @@ def run_one(config: dict, profile: str, *, session: int = 1) -> dict:
 
         can_upgrade = not upgraded and balance >= config["upgrade"]["price"]
         decision = None
-        if can_upgrade and not item_owned and traits is not None:
-            if balance < config["item"]["price"]:
-                decision = apply_preferences(
-                    adaptive_upgrade_decision(config, balance, day), traits, draw
-                )
-        elif can_upgrade and profile == "adaptive_investor" and not item_owned:
-            decision = adaptive_upgrade_decision(config, balance, day)
+        if can_upgrade and not item_owned:
+            if choices is not None and balance < config["item"]["price"]:
+                advice = adaptive_upgrade_decision(config, balance, day)
+                if traits is not None:
+                    decision = apply_preferences(advice, traits, draw)
+                else:
+                    chance = 1 - mistake_rate if advice["buy"] else mistake_rate
+                    decision = choose_upgrade(advice, chance, draw)
+            elif choices is None and profile in ("adaptive_investor", "regular"):
+                decision = adaptive_upgrade_decision(config, balance, day)
         if can_upgrade and (strict_investor or (decision is not None and decision["buy"])):
             balance -= config["upgrade"]["price"]
             spent += config["upgrade"]["price"]
