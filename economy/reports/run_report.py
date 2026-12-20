@@ -20,7 +20,11 @@ from economy.simulator import build_result
 
 DEFAULT_CONFIGS = [SCENARIOS / f"stochastic_{tag}.json" for tag in ("A", "B")]
 CONTROL_CONFIGS = (
-    SCENARIOS / "config_A.json",
+    SCENARIOS / "control.json",
+    SCENARIOS / "blocked.json",
+    SCENARIOS / "scarce.json",
+    SCENARIOS / "surplus.json",
+    SCENARIOS / "leader.json",
     SCENARIOS / "expensive_item.json",
     SCENARIOS / "late_goal.json",
 )
@@ -40,6 +44,12 @@ def table_row(*values: object) -> str:
 
 def number(value: int | float | None) -> str:
     return "—" if value is None else f"{value:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def warning_line(warning: dict) -> str:
+    profile = warning["profile"]
+    title = "Все игроки" if profile == "all" else NAMES[profile]
+    return f"- {warning['severity']} / {warning['economy']} / {title}. {warning['message']}"
 
 
 def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
@@ -115,7 +125,7 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
     report.extend(["", "## Диагностика прогона", ""])
     warnings = diagnose(result)
     if warnings:
-        report.extend(f"- {w['economy']} / {NAMES[w['profile']]}. {w['message']}" for w in warnings)
+        report.extend(warning_line(w) for w in warnings)
     else:
         report.append("Предупреждений нет.")
     report.extend(
@@ -133,6 +143,9 @@ def render_report(result: dict, controls: dict, benchmark: dict | None) -> str:
         name = run["config"]["name"]
         codes = sorted({w["code"] for w in controls["warnings"] if w["economy"] == name})
         report.append(table_row(name, ", ".join(codes) or "—"))
+    if controls["warnings"]:
+        report.append("")
+        report.extend(warning_line(w) for w in controls["warnings"])
     if benchmark is not None:
         report.extend(
             [

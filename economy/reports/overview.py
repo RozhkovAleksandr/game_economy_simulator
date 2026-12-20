@@ -67,6 +67,9 @@ def inspect_result(result, rows, config):
         )
     for warning in diagnose(result):
         key = warning["profile"]
+        if key == "all":
+            issues.insert(0, warning["message"])
+            continue
         row = rows[key]
         title = NAMES[key]
         if warning["code"] == "no_purchases":
