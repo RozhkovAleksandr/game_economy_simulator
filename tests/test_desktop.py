@@ -143,6 +143,119 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNotNone(window.data)
         self.assertFalse(window.grab().isNull())
 
+    def test_open_rerun_compare_and_export_python_model(self):
+        w = Window()
+        self.addCleanup(self.close_window, w)
+        w.show()
+        self.wait_for_result(w)
+        builtin = w.data
+        with tempfile.TemporaryDirectory() as folder, patch.object(w, "error") as error:
+            root = Path(folder)
+            source = root / "economy.py"
+            source.write_text(
+                "def simulate(c):\n"
+                "    row = {'policy':'shop', 'goal_percent': c['accept_low'] * 100}\n"
+                "    steps = [{'gold':-2}, {'gold':1.5}]\n"
+                "    return {'summary':[row], 'first_player':{'shop':steps}}\n",
+                encoding="utf-8",
+            )
+            (root / "model").mkdir()
+            for name, value in (("A", 0.6), ("B", 0.95)):
+                (root / "model" / f"{name}.json").write_text(
+                    '{"accept_low": ' + str(value) + "}", encoding="utf-8"
+                )
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "*.py")):
+                with patch.object(w, "confirm_model", return_value=False) as confirm:
+                    w.python.click()
+                    confirm.assert_called_once()
+                    self.assertIsNone(w.worker)
+                    self.assertIsNone(w.models.run_data)
+                with patch.object(w, "confirm_model", return_value=True):
+                    w.open.click()
+                    self.wait_for_result(w)
+            error.assert_not_called()
+            m = w.models
+            self.assertIs(w.pages.currentWidget(), m)
+            self.assertTrue(m.overview.diagnostics_panel.isVisible())
+            self.assertFalse(w.save.isVisible())
+            self.assertEqual(m.comparison.left.currentData(), "A")
+            self.assertEqual(m.comparison.right.currentData(), "B")
+            self.assertEqual(m.comparison.table.item(0, 3).text(), "+35")
+            m.variant.setCurrentIndex(1)
+            m.tabs.setCurrentIndex(1)
+            self.app.processEvents()
+            self.assertEqual(m.history.table.rowCount(), 2)
+            self.assertLess(m.history.chart.minimum, 0)
+            self.assertFalse(w.grab().isNull())
+            edit = m.fields["accept_low"]
+            self.assertEqual(edit.text(), "95")
+            edit.setText("120")
+            self.assertFalse(m.run.isEnabled())
+            edit.setText("75,5")
+            m.run.click()
+            self.wait_for_result(w)
+            self.assertEqual(list(m.run_data.results), ["A", "B", "Тест 1"])
+            self.assertEqual(m.comparison.left.currentData(), "B")
+            self.assertEqual(m.comparison.right.currentData(), "Тест 1")
+            self.assertEqual(m.comparison.table.item(0, 3).text(), "-19,5")
+            self.assertEqual(m.run_data.results["B"]["config"]["accept_low"], 0.95)
+            for suffix in ("json", "html"):
+                target = root / f"report.{suffix}"
+                with patch.object(
+                    QFileDialog, "getSaveFileName", return_value=(str(target), f"*.{suffix}")
+                ):
+                    w.export.click()
+                    self.wait_for_result(w)
+                if suffix == "json":
+                    self.assertEqual(read_json(target), m.run_data.results)
+                else:
+                    self.assertIn("Тест 1", target.read_text(encoding="utf-8"))
+            error.assert_not_called()
+            original = root / "model" / "B.json"
+            with patch.object(
+                QFileDialog, "getSaveFileName", return_value=(str(original), "*.json")
+            ):
+                w.export.click()
+            error.assert_called_once()
+            self.assertEqual(read_json(original), {"accept_low": 0.95})
+            m.back.click()
+            self.assertIs(w.pages.currentWidget(), w.builtin)
+            self.assertIs(w.data, builtin)
+            self.assertTrue(w.save.isVisible())
+
+    def test_stop_or_failed_python_run_keeps_last_result(self):
+        w = Window()
+        self.addCleanup(self.close_window, w)
+        w.show()
+        self.wait_for_result(w)
+        with tempfile.TemporaryDirectory() as folder, patch.object(w, "error") as error:
+            source = Path(folder) / "test.py"
+            source.write_text("def simulate(): return {'summary':[{'score':1}]}")
+            with patch.object(w, "confirm_model", return_value=True):
+                w.load_python(source)
+                self.wait_for_result(w)
+                self.assertFalse(w.models.overview.diagnostics_panel.isVisible())
+                self.assertEqual(w.models.overview.table.item(0, 1).text(), "1")
+                self.assertFalse(w.models.tabs.isTabVisible(1))
+                self.assertFalse(w.models.tabs.isTabVisible(2))
+                result = w.models.run_data
+                source.write_text("import time\ntime.sleep(10)")
+                w.load_python(source)
+                self.assertTrue(w.stop.isVisible())
+                self.assertFalse(w.models.run.isEnabled())
+                w.stop.click()
+                self.wait_for_result(w)
+                self.assertIs(w.models.run_data, result)
+                self.assertFalse(w.stop.isVisible())
+                self.assertTrue(w.models.run.isEnabled())
+                error.assert_not_called()
+                source.write_text("pass")
+                w.load_python(source)
+                self.wait_for_result(w)
+                self.assertIs(w.models.run_data, result)
+                error.assert_called_once()
+                self.assertIn("simulate", error.call_args.args[0])
+
     def test_regular_player_history_and_comparison(self):
         w = Window()
         self.addCleanup(self.close_window, w)

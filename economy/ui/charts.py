@@ -19,19 +19,27 @@ class LineChart(QWidget):
         self.series = {}
         self.index = None
 
-    def set_data(self, xs, series, *, percent=True, deadline=None, axis="День"):
+    def set_data(
+        self, xs, series, *, percent=True, deadline=None, axis="День", names=None, colors=None
+    ):
         self.xs = xs
         self.series = series
+        self.names = names or NAMES
+        self.colors = colors or COLORS
         self.percent = percent
         self.axis = axis
         self.deadline = deadline
         self.index = None
         self.end = len(xs) - 1
-        self.maximum = 100
+        self.minimum, self.maximum = 0, 100
         if not percent:
-            peak = max(1, *(max(ys) for ys in series.values()))
-            unit = 10 ** max(0, ceil(log10(peak)) - 2)
+            peak = max([0, *(max(ys) for ys in series.values())])
+            bottom = min([0, *(min(ys) for ys in series.values())])
+            unit = 10 ** max(-6, ceil(log10(peak - bottom or 1)) - 2)
+            self.minimum = -ceil(-bottom / (unit * 4)) * unit * 4
             self.maximum = ceil(peak / (unit * 4)) * unit * 4
+            if self.minimum == self.maximum:
+                self.maximum = 1
         self.update()
 
     def set_end(self, index):
@@ -43,7 +51,8 @@ class LineChart(QWidget):
         x = index / (len(self.xs) - 1) if len(self.xs) > 1 else 0.5
         return QPointF(
             self.area.left() + self.area.width() * x,
-            self.area.bottom() - self.area.height() * value / self.maximum,
+            self.area.bottom()
+            - self.area.height() * (value - self.minimum) / (self.maximum - self.minimum),
         )
 
     def mouseMoveEvent(self, event):
@@ -55,7 +64,7 @@ class LineChart(QWidget):
         lines = [f"{self.axis} {self.xs[self.index]}"]
         for key, data in self.series.items():
             value = number(data[self.index]) + ("%" if self.percent else "")
-            lines.append(f"{NAMES[key]}   {value}")
+            lines.append(f"{self.names[key]}   {value}")
         QToolTip.showText(event.globalPosition().toPoint(), "\n".join(lines), self)
         self.update()
 
@@ -73,11 +82,17 @@ class LineChart(QWidget):
         font.setPixelSize(12)
         painter.setFont(font)
         suffix = "%" if self.percent else ""
-        left = painter.fontMetrics().horizontalAdvance(number(self.maximum) + suffix) + 15
+        left = (
+            max(
+                painter.fontMetrics().horizontalAdvance(number(v) + suffix)
+                for v in (self.minimum, self.maximum)
+            )
+            + 15
+        )
         self.area = QRectF(left, 15, max(1, self.width() - left - 26), self.height() - 45)
         center = Qt.AlignmentFlag.AlignCenter
         for i in range(5):
-            value = self.maximum * i / 4
+            value = self.minimum + (self.maximum - self.minimum) * i / 4
             y = self.point(0, value).y()
             painter.setPen(QPen(QColor("#2a394e"), 1, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(left, y), QPointF(self.area.right(), y))
@@ -100,11 +115,11 @@ class LineChart(QWidget):
             painter.drawLine(QPointF(x, self.area.top()), QPointF(x, self.area.bottom()))
             painter.drawText(
                 QPointF(x + (6 if x < self.area.right() - 85 else -70), 11),
-                f"Срок · {self.deadline}",
+                f"Срок · {self.xs[self.deadline]}",
             )
 
         for key, data in self.series.items():
-            color = QColor(COLORS[key])
+            color = QColor(self.colors[key])
             path = QPainterPath(self.point(0, data[0]))
             # Ограничиваем отрисовку длинных историй разрешением экрана.
             step = max(1, self.end // max(1, self.width() * 2))
@@ -140,9 +155,11 @@ class LineChart(QWidget):
                 painter.drawEllipse(self.point(self.end, data[self.end]), 4, 4)
         if self.index is not None:
             painter.setPen(QPen(QColor("#8095ae"), 1))
-            painter.drawLine(self.point(self.index, 0), self.point(self.index, self.maximum))
+            painter.drawLine(
+                self.point(self.index, self.minimum), self.point(self.index, self.maximum)
+            )
             for key, data in self.series.items():
-                painter.setBrush(QColor(COLORS[key]))
+                painter.setBrush(QColor(self.colors[key]))
                 painter.setPen(QPen(QColor("#ffffff"), 2))
                 painter.drawEllipse(self.point(self.index, data[self.index]), 5, 5)
         painter.end()

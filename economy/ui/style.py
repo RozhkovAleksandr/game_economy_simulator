@@ -25,6 +25,7 @@ COLORS = {
     "regular": "#6cbaff",
 }
 ICONS = {
+    "code": "M8 6l-6 6 6 6M16 6l6 6-6 6M14 3l-4 18",
     "open": "M3 18V5h7l2 3h9v3 M3 19l3-8h16l-3 8z",
     "save": "M4 3h13l4 4v14H4z M8 3v6h8V3 M8 21v-8h9v8",
     "export": "M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5",
