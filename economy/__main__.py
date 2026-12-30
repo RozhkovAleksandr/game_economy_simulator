@@ -28,6 +28,11 @@ def main():
             if window.models.run_data is not None:
                 table = window.models.overview.table
                 ok = table.item(0, 1).text() == "42" and not window.grab().isNull()
+                window.models.tabs.setCurrentWidget(window.models.comparison)
+                window.models.comparison.balance.click()
+                dialog = window.balance_dialog
+                ok = ok and dialog.low.text() == "40" and not dialog.grab().isNull()
+                dialog.reject()
                 app.exit(0 if ok else 1)
                 return
             window.editor.tabs.setCurrentIndex(1)
@@ -43,6 +48,7 @@ def main():
             # Проверяем, что собранный exe может запустить свою копию для расчёта.
             code = (
                 b"from random import Random\n"
+                b"GOALS = {'score': {'min': 40}}\n"
                 b"def simulate(config):\n"
                 b"    return {'summary': [{'score': config['x'] + 1}]}\n"
             )

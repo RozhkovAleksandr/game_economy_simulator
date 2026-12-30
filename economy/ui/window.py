@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 from threading import Event
 
-from PySide6.QtCore import Qt, QThread
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -17,32 +17,19 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from economy.balance.scenario import Scenario
 from economy.files import read_json, save_json
 from economy.models.results import html_report as model_report
-from economy.models.runner import Cancelled, run_model
-from economy.models.source import load_model
+from economy.models.runner import run_model
+from economy.models.source import MAX_VARIANTS, load_model
 from economy.reports.overview import html_report, simulate
+from economy.ui.balance import BalanceDialog
 from economy.ui.comparison import Comparison
 from economy.ui.editor import Editor
 from economy.ui.python_model import PythonModelPage
 from economy.ui.style import MINT, STYLE, button, icon, label, page
 from economy.ui.views import Overview, Players
-
-
-class Worker(QThread):
-    def __init__(self, task):
-        super().__init__()
-        self.task = task
-        self.value = None
-        self.error = None
-
-    def run(self):
-        try:
-            self.value = self.task()
-        except Cancelled:
-            self.error = ""
-        except Exception as exc:
-            self.error = str(exc) or type(exc).__name__
+from economy.ui.worker import Worker
 
 
 class Window(QMainWindow):
@@ -126,6 +113,9 @@ class Window(QMainWindow):
         self.overview = Overview()
         self.players = Players()
         self.comparison = Comparison()
+        self.balance_dialog = None
+        self.comparison.balance.clicked.connect(self.open_balance)
+        self.models.comparison.balance.clicked.connect(self.open_balance)
         for title, tab in (
             ("Обзор", self.overview),
             ("Игроки", self.players),
@@ -141,6 +131,7 @@ class Window(QMainWindow):
         if self.data and not self.worker:
             self.stale = True
             self.comparison.pin.setEnabled(False)
+            self.comparison.balance.setEnabled(False)
             self.state.setText("Запустите симуляцию заново")
             self.state.setStyleSheet("color: #ffba71")
 
@@ -267,12 +258,55 @@ class Window(QMainWindow):
     def display(self, data):
         self.stale = False
         self.comparison.pin.setEnabled(True)
+        self.comparison.balance.setEnabled(True)
         self.tabs.setEnabled(True)
         self.data = data
         self.overview.display(data)
         self.players.display(data)
         self.comparison.display(data.snapshot)
         self.state.setText("")
+
+    def open_balance(self):
+        external = self.pages.currentWidget() == self.models
+        if external:
+            scenario = Scenario.external(self.models.run_data, self.models.variant.currentData())
+            selected = None
+        else:
+            scenario = Scenario.builtin(self.data.snapshot)
+            selected = self.comparison.selector.currentData()
+        dialog = BalanceDialog(scenario, self, selected)
+        if external and len(self.models.run_data.results) >= MAX_VARIANTS:
+            dialog.apply.setEnabled(False)
+            dialog.apply.setToolTip("Достигнут предел вариантов. Откройте модель заново.")
+        self.balance_dialog = dialog
+        dialog.finished.connect(self.finish_balance)
+        dialog.open()
+
+    def finish_balance(self, result):
+        dialog = self.balance_dialog
+        self.balance_dialog = None
+        dialog.deleteLater()
+        if self.closing:
+            self.close()
+        elif result and dialog.proposal is not None:
+            config = dialog.proposal
+            if dialog.scenario.source:
+                self.models.run_config(config, dialog.indicator.currentData())
+            else:
+                self.start(
+                    "Проверяем новый вариант…",
+                    partial(simulate, config),
+                    partial(self.apply_balance, dialog.policy.currentData()),
+                )
+
+    def apply_balance(self, policy, data):
+        if not self.comparison.baseline:
+            self.comparison.baseline = self.data.snapshot
+        self.editor.load(data.snapshot.config)
+        self.display(data)
+        index = self.comparison.selector.findData(policy)
+        if index >= 0:
+            self.comparison.selector.setCurrentIndex(index)
 
     def open_config(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -336,7 +370,11 @@ class Window(QMainWindow):
         self.start("Экспорт…", task, lambda _: self.state.setText("Файл сохранён"))
 
     def closeEvent(self, event):
-        if self.worker:
+        if self.balance_dialog is not None:
+            event.ignore()
+            self.closing = True
+            self.balance_dialog.reject()
+        elif self.worker:
             if self.stop_event is not None:
                 self.closing = True
                 self.cancel_model()

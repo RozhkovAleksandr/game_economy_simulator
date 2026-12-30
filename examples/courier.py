@@ -2,6 +2,10 @@
 
 from random import Random
 
+GOALS = {
+    "goal_percent": {"min": 50, "max": 70, "description": "Успели в срок"},
+}
+
 DEFAULT_CONFIG = {
     "players": 500,
     "seed": 42,

@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QScrollArea, QTabWidget, QVBoxLayout, QWidget
 
+from economy.balance.scenario import model_parameters
 from economy.models.results import PROBABILITIES, display, numeric, parameter_value, title
 from economy.models.source import MAX_VARIANTS
 from economy.ui.editor import field
@@ -24,11 +25,12 @@ def parse_number(key, text, original):
 
 
 class PythonModelPage(QWidget):
-    requested = Signal(dict)
+    requested = Signal(object)
 
     def __init__(self):
         super().__init__()
         self.run_data = None
+        self.pending_metric = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         sidebar = QWidget()
@@ -77,6 +79,7 @@ class PythonModelPage(QWidget):
     def show_run(self, run, current=None):
         self.run_data = run
         if current is None:
+            self.pending_metric = None
             self.references = {}
             self.tabs.setCurrentIndex(0)
             current = next(iter(run.results))
@@ -86,6 +89,11 @@ class PythonModelPage(QWidget):
         self.name.setToolTip(str(run.source.path))
         choices(self.variant, run.results, lambda name: f"Вариант · {name}", current)
         self.show_variant()
+        if self.pending_metric and self.tabs.isTabVisible(2):
+            index = self.comparison.indicator.findData(self.pending_metric)
+            if index >= 0:
+                self.comparison.indicator.setCurrentIndex(index)
+        self.pending_metric = None
 
     def show_variant(self):
         current = self.variant.currentData()
@@ -123,13 +131,18 @@ class PythonModelPage(QWidget):
         self.tabs.setTabVisible(1, history)
         if history:
             self.history.show_result(result)
-        self.tabs.setTabVisible(2, len(variants) > 1)
-        if len(variants) > 1:
+        analysis = self.run_data.editable and (
+            type(self.config.get("seed")) is int or any(model_parameters(self.config))
+        )
+        self.tabs.setTabVisible(2, len(variants) > 1 or analysis)
+        self.comparison.balance.setVisible(analysis)
+        if len(variants) > 1 or analysis:
             self.comparison.show_variants(variants, current, self.references.get(current))
 
     def refresh(self):
         self.edited = dict(self.config)
         self.run.setEnabled(False)
+        self.comparison.balance.setEnabled(False)
         self.status.setStyleSheet("color: #ffba71")
         for key, widget in self.fields.items():
             try:
@@ -154,6 +167,7 @@ class PythonModelPage(QWidget):
             )
             return
         self.run.setEnabled(True)
+        self.comparison.balance.setEnabled(not changed)
         if changed:
             self.status.setText(
                 "После запуска появится новый вариант. Пока показаны прежние результаты."
@@ -165,11 +179,17 @@ class PythonModelPage(QWidget):
             )
 
     def run_variant(self):
+        self.run_config(self.edited)
+
+    def run_config(self, config, metric=None):
         name = self.variant.currentData()
-        if self.edited != self.config:
+        if config != self.config:
+            if len(self.run_data.results) >= MAX_VARIANTS:
+                self.status.setText("Достигнут предел вариантов. Откройте модель заново.")
+                return
             index = 1
             while f"Тест {index}" in self.run_data.results:
                 index += 1
             name = f"Тест {index}"
-        config = self.edited if self.run_data.editable else {}
-        self.requested.emit({name: config})
+        self.pending_metric = metric
+        self.requested.emit({name: config if self.run_data.editable else {}})

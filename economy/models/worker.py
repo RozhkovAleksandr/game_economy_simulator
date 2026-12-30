@@ -38,6 +38,8 @@ def simulate_variants(module, variants):
             if not isinstance(result, dict):
                 raise ValueError("Функция simulate должна вернуть словарь с полем summary.")
             results[name] = {"config": config, **result}
+            if "GOALS" in module:
+                results[name]["goals"] = module["GOALS"]
         except KeyError as exc:
             raise ValueError(
                 f"Вариант «{name}». Не найден ключ {exc}. Проверьте DEFAULT_CONFIG и параметры варианта."

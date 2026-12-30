@@ -75,6 +75,31 @@ def metrics(result):
     return list(dict.fromkeys(k for row in result["summary"] for k in row if k != "policy"))
 
 
+def validate_goals(goals, fields):
+    if not isinstance(goals, dict):
+        raise ValueError("GOALS должен быть словарём с целями по показателям summary.")
+    for key, rule in goals.items():
+        if key not in fields:
+            raise ValueError(f"Показатель «{key}» из GOALS отсутствует в summary.")
+        if not isinstance(rule, dict) or not ({"min", "max", "direction"} & rule.keys()):
+            raise ValueError(f"В GOALS для «{key}» задайте min, max или direction.")
+        if "description" in rule and not isinstance(rule["description"], str):
+            raise ValueError(f"В GOALS для «{key}» укажите текстовое описание.")
+        for bound in ("min", "max", "tolerance"):
+            if bound in rule and not numeric(rule[bound]):
+                raise ValueError(f"В GOALS для «{key}» поле {bound} должно быть числом.")
+        if rule.get("min", -1e15) > rule.get("max", 1e15):
+            raise ValueError(f"В GOALS для «{key}» минимум больше максимума.")
+        if key == "goal_percent" and any(
+            k in rule and not 0 <= rule[k] <= 100 for k in ("min", "max")
+        ):
+            raise ValueError("В GOALS границы goal_percent должны быть от 0 до 100.")
+        if "direction" in rule and rule["direction"] not in ("higher", "lower"):
+            raise ValueError(f"В GOALS для «{key}» укажите направление higher или lower.")
+        if rule.get("tolerance", 0) < 0 or ("tolerance" in rule and "direction" not in rule):
+            raise ValueError(f"Для «{key}» задайте direction и неотрицательный допуск tolerance.")
+
+
 def validate_result(data):
     """Заполняет пропущенные поля и проверяет результат до передачи в интерфейс."""
     if not isinstance(data, dict):
@@ -106,6 +131,7 @@ def validate_result(data):
             raise ValueError("Укажите goal_percent в диапазоне от 0 до 100.")
     if len(metrics(data)) > 100:
         raise ValueError("В summary можно передать до 100 показателей помимо policy.")
+    validate_goals(data.get("goals", {}), metrics(data))
     if not samples.keys() <= policies:
         raise ValueError("В first_player ожидаются истории по названиям стратегий из summary.")
     for policy, steps in samples.items():
@@ -127,8 +153,71 @@ def summary_table(result):
     return headers, body
 
 
+def strategy_notes(rows, goals):
+    """Сопоставляем только те показатели, для которых автор задал направление."""
+    rules = {k: v for k, v in goals.items() if "direction" in v}
+    if len(rules) < 2:
+        return
+    complete = [row for row in rows if all(row.get(k) is not None for k in rules)]
+    for other in complete:
+        for candidate in complete:
+            better = []
+            for key, rule in rules.items():
+                delta = candidate[key] - other[key]
+                if rule["direction"] == "lower":
+                    delta = -delta
+                tolerance = rule.get("tolerance", 0)
+                if delta < -tolerance:
+                    break
+                if delta > tolerance:
+                    better.append(key)
+            else:
+                if better:
+                    key = better[0]
+                    metric = rules[key].get("description") or title(key)
+                    yield (
+                        f"«{title(candidate['policy'])}» выгоднее «{title(other['policy'])}» "
+                        f"по заданным критериям. {metric} — {display(candidate[key])} "
+                        f"против {display(other[key])}. Остальные показатели не хуже с учётом допуска."
+                    )
+                    break
+
+
+def goal_notes(rows, goals):
+    for key, rule in goals.items():
+        low, high = rule.get("min"), rule.get("max")
+        if low is None and high is None:
+            continue
+        metric = rule.get("description") or title(key)
+        suffix = "%" if key == "goal_percent" else ""
+        unit = " п. п" if suffix else ""
+        for row in rows:
+            value = row.get(key)
+            prefix = f"{title(row['policy'])} · {metric}"
+            if value is None:
+                yield f"{prefix} — нет данных для проверки."
+                continue
+            if low is not None and value < low:
+                message = f"Ниже минимума {display(low)}{suffix} на {display(low - value)}{unit}"
+                if key == "goal_percent" and value == 0:
+                    message = f"Никто не успел в срок. Минимум — {display(low)}%"
+            elif high is not None and value > high:
+                message = f"Выше максимума {display(high)}{suffix} на {display(value - high)}{unit}"
+            else:
+                message = "Цель выполнена"
+            yield f"{prefix} — {display(value)}{suffix}. {message}."
+
+
 def diagnostics(result):
     rows = result["summary"]
+    goals = result.get("goals", {})
+    notes = [*goal_notes(rows, goals), *strategy_notes(rows, goals)]
+    if "min" in goals.get("goal_percent", {}) or "max" in goals.get("goal_percent", {}):
+        return notes
+    return notes + deadline_notes(rows)
+
+
+def deadline_notes(rows):
     if any(row.get("goal_percent") is None for row in rows):
         return []
     ranked = sorted(rows, key=lambda r: -r["goal_percent"])

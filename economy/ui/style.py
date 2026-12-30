@@ -25,6 +25,8 @@ COLORS = {
     "regular": "#6cbaff",
 }
 ICONS = {
+    "down": "M5 9l7 7 7-7",
+    "up": "M5 15l7-7 7 7",
     "code": "M8 6l-6 6 6 6M16 6l6 6-6 6M14 3l-4 18",
     "open": "M3 18V5h7l2 3h9v3 M3 19l3-8h16l-3 8z",
     "save": "M4 3h13l4 4v14H4z M8 3v6h8V3 M8 21v-8h9v8",
@@ -158,7 +160,7 @@ def page():
 
 STYLE = """
 * {font-family: "Segoe UI"; font-size: 14px; color: #eaf0fa;}
-QMainWindow, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
+QMainWindow, QDialog#balance, QWidget#page, QScrollArea, QStackedWidget {background: #0c121d; border: none;}
 QWidget#sidebar, QFrame#bar {background: #111a28;}
 QFrame#card {background: #141f2e; border: 1px solid #243347; border-radius: 12px;}
 QLabel {background: transparent; border: none;}

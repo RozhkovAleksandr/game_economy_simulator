@@ -21,7 +21,7 @@ from economy.models.results import (
     title,
 )
 from economy.ui.charts import LineChart
-from economy.ui.style import COLORS, MINT, Selector, card, fill_table, label, table
+from economy.ui.style import COLORS, MINT, Selector, button, card, fill_table, label, table
 
 PALETTE = (*COLORS.values(), "#f38cab", "#e7d776")
 
@@ -109,10 +109,10 @@ class ModelOverview(QWidget):
         chart_panel.setContentsMargins(18, 12, 18, 10)
         row = QHBoxLayout()
         row.addWidget(label("Сравнение стратегий", "heading"), 1)
-        self.metric = Selector()
-        self.metric.setMaximumWidth(290)
-        self.metric.currentIndexChanged.connect(self.draw)
-        row.addWidget(self.metric)
+        self.indicator = Selector()
+        self.indicator.setMaximumWidth(290)
+        self.indicator.currentIndexChanged.connect(self.draw)
+        row.addWidget(self.indicator)
         chart_panel.addLayout(row)
         self.bars = Bars()
         scroll = QScrollArea()
@@ -137,12 +137,18 @@ class ModelOverview(QWidget):
         notes.addWidget(label("Диагностика", "heading"))
         self.notes = label("", "muted")
         self.notes.setWordWrap(True)
-        notes.addWidget(self.notes)
+        self.note_scroll = QScrollArea()
+        self.note_scroll.setWidgetResizable(True)
+        self.note_scroll.setStyleSheet(
+            "QScrollArea, QScrollArea > QWidget > QWidget {background:transparent;}"
+        )
+        self.note_scroll.setWidget(self.notes)
+        notes.addWidget(self.note_scroll)
         layout.addWidget(self.diagnostics_panel)
 
     def show_result(self, result):
         self.result = result
-        choices(self.metric, metrics(result))
+        choices(self.indicator, metrics(result))
         self.draw()
         update_table(self.table, *summary_table(result), first=240)
         c = result["config"]
@@ -156,10 +162,14 @@ class ModelOverview(QWidget):
         self.caption.setText("      ".join(caption) or "Показатели по стратегиям")
         notes = diagnostics(result)
         self.notes.setText("\n".join(notes))
+        self.note_scroll.setFixedHeight(
+            min(110, 24 * len(notes) + (15 if any(len(n) > 90 for n in notes) else 0))
+        )
+        self.note_scroll.verticalScrollBar().setValue(0)
         self.diagnostics_panel.setVisible(bool(notes))
 
     def draw(self):
-        key = self.metric.currentData()
+        key = self.indicator.currentData()
         values = [(r["policy"], r.get(key)) for r in self.result["summary"]]
         self.bars.set_values(values, key == "goal_percent")
 
@@ -176,12 +186,12 @@ class ModelHistory(QWidget):
         row = QHBoxLayout()
         row.addWidget(label("Первый игрок", "heading"), 1)
         self.policy = Selector()
-        self.metric = Selector()
-        for selector in (self.policy, self.metric):
+        self.indicator = Selector()
+        for selector in (self.policy, self.indicator):
             selector.setMaximumWidth(210)
             row.addWidget(selector)
         self.policy.currentIndexChanged.connect(self.show_player)
-        self.metric.currentIndexChanged.connect(self.draw)
+        self.indicator.currentIndexChanged.connect(self.draw)
         panel.addLayout(row)
         self.chart = LineChart()
         panel.addWidget(self.chart, 1)
@@ -201,18 +211,18 @@ class ModelHistory(QWidget):
         self.steps = self.result["first_player"][self.policy.currentData()]
         keys = list(dict.fromkeys(k for step in self.steps for k in step if k != "step"))
         fields = [k for k in keys if all(numeric(s.get(k)) for s in self.steps)]
-        selected = self.metric.currentData()
+        selected = self.indicator.currentData()
         if selected not in fields and "gold" in fields:
             selected = "gold"
-        choices(self.metric, fields, selected=selected)
-        self.metric.setVisible(bool(fields))
+        choices(self.indicator, fields, selected=selected)
+        self.indicator.setVisible(bool(fields))
         self.chart.setVisible(bool(fields))
         self.draw()
         rows = [[str(i), *(display(s.get(k)) for k in keys)] for i, s in enumerate(self.steps, 1)]
         update_table(self.table, ["Ход", *map(title, keys)], rows)
 
     def draw(self):
-        key = self.metric.currentData()
+        key = self.indicator.currentData()
         if key is None:
             return
         count = len(self.steps)
@@ -236,28 +246,48 @@ class ModelComparison(QWidget):
         layout.setContentsMargins(0, 16, 0, 0)
         layout.setSpacing(12)
         row = QHBoxLayout()
-        row.addWidget(label("Сравнить варианты", "heading"), 1)
+        self.heading = label("", "heading")
+        row.addWidget(self.heading, 1)
+        self.balance = button("Анализ баланса", "logo")
+        row.addWidget(self.balance)
+        layout.addLayout(row)
+        self.selectors = QWidget()
+        row = QHBoxLayout(self.selectors)
+        row.setContentsMargins(0, 0, 0, 0)
         self.left, self.right = Selector(), Selector()
         for text, selector in (("Сначала", self.left), ("Затем", self.right)):
             row.addWidget(label(text, "muted"))
             selector.setMinimumWidth(90)
-            selector.setMaximumWidth(160)
             selector.currentIndexChanged.connect(self.update_metrics)
-            row.addWidget(selector)
-        layout.addLayout(row)
+            row.addWidget(selector, 1)
+        layout.addWidget(self.selectors)
         self.diff = label("", "muted")
         self.diff.setWordWrap(True)
         layout.addWidget(self.diff)
-        self.metric = Selector()
-        self.metric.currentIndexChanged.connect(self.draw)
-        layout.addWidget(self.metric)
+        self.indicator = Selector()
+        self.indicator.currentIndexChanged.connect(self.draw)
+        layout.addWidget(self.indicator)
         self.table = table(["Стратегия", "До", "После", "Разница"])
         layout.addWidget(self.table, 1)
         self.note = label("", "muted")
         layout.addWidget(self.note)
+        self.empty = QWidget()
+        layout.addWidget(self.empty, 1)
 
     def show_variants(self, variants, current, reference):
         self.variants = variants
+        multiple = len(variants) > 1
+        self.heading.setText("Сравнить варианты" if multiple else "Текущий вариант")
+        self.balance.setToolTip(f"Анализировать выбранный слева вариант «{current}»")
+        for widget in (self.selectors, self.indicator, self.table, self.note):
+            widget.setVisible(multiple)
+        self.empty.setVisible(not multiple)
+        if not multiple:
+            self.diff.setText(
+                "Подберите значение в анализе баланса или измените параметры слева и запустите "
+                "симуляцию. Здесь появится сравнение с исходным вариантом."
+            )
+            return
         if reference is None:
             reference = next(iter(variants))
             if current == reference:
@@ -277,11 +307,11 @@ class ModelComparison(QWidget):
         ]
         self.diff.setText("      ·      ".join(changes[:4]) or "Параметры одинаковые.")
         right_metrics = set(metrics(self.b))
-        choices(self.metric, [k for k in metrics(self.a) if k in right_metrics])
+        choices(self.indicator, [k for k in metrics(self.a) if k in right_metrics])
         self.draw()
 
     def draw(self):
-        key = self.metric.currentData()
+        key = self.indicator.currentData()
         if not key:
             self.table.setRowCount(0)
             self.note.setText("У вариантов нет общих показателей.")

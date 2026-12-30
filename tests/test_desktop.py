@@ -143,6 +143,105 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNotNone(window.data)
         self.assertFalse(window.grab().isNull())
 
+    def wait_for_balance(self, dialog):
+        self.assertTrue(dialog.worker.wait(20000))
+        self.app.processEvents()
+        self.assertIsNone(dialog.worker)
+        self.assertFalse(dialog.message.isVisible(), dialog.message.text())
+        self.assertIs(dialog.stack.currentWidget(), dialog.report)
+        self.assertFalse(dialog.grab().isNull())
+
+    def test_balance_stability_cancel_and_apply_builtin(self):
+        w = Window()
+        self.addCleanup(self.close_window, w)
+        w.show()
+        self.wait_for_result(w)
+        w.tabs.setCurrentWidget(w.comparison)
+        for control in w.editor.counts.values():
+            control.setValue(12)
+        self.assertFalse(w.comparison.balance.isEnabled())
+        w.editor.run.click()
+        self.wait_for_result(w)
+        before = w.data.snapshot
+        w.comparison.balance.click()
+        self.app.processEvents()
+        dialog = w.balance_dialog
+        self.assertFalse(dialog.grab().isNull())
+        dialog.go.click()
+        dialog.close_button.click()
+        self.assertTrue(dialog.worker.wait(20000))
+        self.app.processEvents()
+        self.assertIn("остановлен", dialog.message.text())
+        self.assertIs(w.data.snapshot, before)
+        dialog.mode.setCurrentIndex(1)
+        dialog.go.click()
+        self.wait_for_balance(dialog)
+        self.assertEqual(dialog.report.grid.rowCount(), 10)
+        self.assertFalse(dialog.apply.isVisible())
+        dialog.back.click()
+        dialog.mode.setCurrentIndex(0)
+        dialog.more.click()
+        dialog.start.setText("23")
+        dialog.end.setText("22")
+        dialog.go.click()
+        self.assertIsNone(dialog.worker)
+        self.assertTrue(dialog.message.isVisible())
+        dialog.start.setText("21")
+        dialog.low.setText("0")
+        dialog.high.setText("100")
+        dialog.go.click()
+        self.wait_for_balance(dialog)
+        self.assertEqual(w.editor.cost.value(), 20)
+        dialog.apply.click()
+        self.wait_for_result(w)
+        self.assertEqual(w.editor.cost.value(), 21)
+        self.assertIs(w.comparison.baseline, before)
+        self.assertEqual(w.comparison.baseline.config["upgrade"]["price"], 20)
+
+    def test_balance_single_python_variant_custom_goals(self):
+        w = Window()
+        self.addCleanup(self.close_window, w)
+        w.show()
+        self.wait_for_result(w)
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(w, "confirm_model", return_value=True),
+        ):
+            source = Path(folder) / "economy.py"
+            source.write_text(
+                "DEFAULT_CONFIG = {'pay':3}\n"
+                "GOALS={'profit':{'min':8,'max':8,'description':'Выручка'}}\n"
+                "def simulate(c): return {'summary':[{'profit':2*c['pay']}]}\n",
+                encoding="utf-8",
+            )
+            w.load_python(source)
+            self.wait_for_result(w)
+            page = w.models
+            self.assertTrue(page.tabs.isTabVisible(2))
+            self.assertIn("Ниже минимума", page.overview.notes.text())
+            page.tabs.setCurrentIndex(2)
+            page.fields["pay"].setText("4")
+            self.assertFalse(page.comparison.balance.isEnabled())
+            page.fields["pay"].setText("3")
+            page.comparison.balance.click()
+            d = w.balance_dialog
+            self.assertFalse(d.mode.isTabVisible(1))
+            self.assertEqual(d.indicator.currentText(), "Выручка")
+            self.assertEqual((d.low.text(), d.high.text()), ("8", "8"))
+            d.go.click()
+            self.wait_for_balance(d)
+            d.report.switch.click()
+            self.assertTrue(d.report.grid.isVisible())
+            self.assertEqual(d.proposal, {"pay": 4})
+            self.assertEqual(page.variant.count(), 1)
+            d.apply.click()
+            self.wait_for_result(w)
+            self.assertEqual(page.variant.count(), 2)
+            self.assertEqual(page.run_data.results["Основной"]["config"], {"pay": 3})
+            self.assertEqual(page.run_data.results["Тест 1"]["config"], {"pay": 4})
+            self.assertIn("Цель выполнена", page.overview.notes.text())
+            self.assertEqual(page.comparison.table.item(0, 3).text(), "+2")
+
     def test_open_rerun_compare_and_export_python_model(self):
         w = Window()
         self.addCleanup(self.close_window, w)
